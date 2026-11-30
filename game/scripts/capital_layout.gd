@@ -11,6 +11,8 @@ const FIELD_DISTRICTS: Array[Rect2i] = [
 	Rect2i(-123,-141,40,40), Rect2i(303,-191,40,40), Rect2i(-73,-191,40,40),
 ]
 const INNER := Rect2i(90, -175, 120, 128)
+# 御河位于皇墙外缘，既有城门、道路及地契优先保留。
+const PALACE_MOAT: Array[Rect2i] = [Rect2i(82,-183,136,7),Rect2i(82,-45,136,7),Rect2i(82,-176,7,131),Rect2i(211,-176,7,131)]
 const BOULEVARDS: Array[Rect2i] = [
 	Rect2i(145, -237, 10, 68), Rect2i(145, -49, 10, 123),
 	Rect2i(-21, -76, 114, 10), Rect2i(207, -76, 84, 10),

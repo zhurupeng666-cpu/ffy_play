@@ -479,7 +479,7 @@ func _visit_city(index: int) -> void:
 	_end_court_edit()
 	management_drawer.hide()
 	if index < 2:
-		town_map.visit_capital_area(Capital.OUTER if index == 0 else Capital.INNER)
+		town_map.visit_capital_area(Capital.OUTER if index == 0 else Capital.INNER.grow(10))
 		return
 	if index in [4, 5, 10, 11, 12]:
 		var kind: String = {4:"b_market",5:"b_manor",10:"b_farm",11:"b_ranch",12:"b_barracks"}[index]

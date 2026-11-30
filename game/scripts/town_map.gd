@@ -301,7 +301,7 @@ func _draw_static_map(patch: Dictionary) -> void:
 	art_scale = 1.0
 	var coverage: Rect2 = patch["coverage"]
 	if not capital_buildings.is_empty():
-		CapitalArt.ground(self, coverage)
+		CapitalArt.ground(self,coverage,occupied_cells)
 		if not palace_decor.is_empty():
 			CapitalArt.courts(self,coverage,palace_decor)
 		CapitalArt.walls(self, coverage, false)
@@ -903,7 +903,7 @@ func _same_layout(before: Array, after: Array) -> bool:
 	if before.size() != after.size():
 		return false
 	for index: int in range(before.size()):
-		for key: String in ["id", "def_id", "cell", "large", "legacy_large", "state", "front"]:
+		for key: String in ["id", "def_id", "cell", "large", "legacy_large", "state", "front", "level"]:
 			if before[index].get(key) != after[index].get(key):
 				return false
 	return true
@@ -1107,7 +1107,7 @@ func _draw_map_objects(visible_objects: Rect2, decorate: bool) -> void:
 				compound=false
 			elif record["def_id"] in ["b_restaurant","b_inn","b_tavern"] and record.get("large",false):
 				CapitalArt.hostelry(self,Rect2i(building_faces[drawing_building]["anchor"],Catalog.footprint(record)),record["def_id"],Streets.for_record(record,street_cells))
-			elif record["def_id"] == "b_manor" and record.get("large", false):
+			elif record["def_id"]=="b_manor" and not capital_buildings.is_empty():
 				CapitalArt.manor(self,building_faces[drawing_building]["anchor"],Catalog.footprint(record),record["level"],Streets.for_record(record,street_cells))
 			elif compound:
 				CompoundArt.draw_compound(self, record["def_id"], center)
@@ -1249,7 +1249,7 @@ func building_title(id: String) -> String:
 			if record["def_id"] == "b_road" and record.get("large", false):
 				return "宽街"
 			if property.has(id):
-				if record["def_id"] == "b_manor" and record.get("large", false):
+				if record["def_id"]=="b_manor" and not capital_buildings.is_empty():
 					return ["","殷实商宅","豪商大院","江南园林府邸","防御堡垒府邸"][record["level"]]
 				if record["def_id"] == "b_farm":
 					return farm_names.get(id,"民田")

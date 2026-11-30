@@ -10,30 +10,74 @@ const JADE := Color("#568671")
 const RUBY := Color("#995649")
 
 
-# 地面模块：皇家禁地使用石砖广场，外城主干道保留宽路肩和中线。
-static func ground(canvas: Control, view: Rect2) -> void:
-	if _visible(canvas, Layout.INNER, view):
-		_tile(canvas, Layout.INNER, Color("#b2a082"))
-		for x: int in range(Layout.INNER.position.x + 6, Layout.INNER.end.x, 9):
-			Art._stroke(canvas, Grid.cell_to_world(Vector2i(x, Layout.INNER.position.y)), Vector2.ZERO,
-				Grid.cell_to_world(Vector2i(0, Layout.INNER.size.y - 1)), Color("#a89677"), 3.0)
-	for road: Rect2i in Layout.BOULEVARDS:
-		if not _visible(canvas, road, view):
+# 皇城地景：先绘石砖庭院和环水，再把跨水大道画成有桥墩与石栏的通道。
+static func ground(canvas: Control, view: Rect2, occupied: Dictionary) -> void:
+	if _visible(canvas,Layout.INNER,view):
+		_tile(canvas,Layout.INNER,Color("#c4b99b"))
+		var plaza := Rect2i(124,-89,52,39)
+		_tile(canvas,plaza,Color("#c6c5b6"))
+		_paving(canvas,plaza,view,Color("#a7aa9e"),3)
+		_paving(canvas,Rect2i(126,-160,48,69),view,Color("#aaa58f"),4)
+	for channel: Rect2i in Layout.PALACE_MOAT:
+		if not _visible(canvas,channel,view):
 			continue
-		_tile(canvas, road, Color("#897963"))
-		var stone: Rect2i = road.grow(-1)
-		_tile(canvas, stone, Color("#c0ad8b"))
-		if road.size.x > road.size.y:
-			_tile(canvas, Rect2i(road.position + Vector2i(0, road.size.y / 2), Vector2i(road.size.x, 1)), Color("#d3bf97"))
-		else:
-			_tile(canvas, Rect2i(road.position + Vector2i(road.size.x / 2, 0), Vector2i(1, road.size.y)), Color("#d3bf97"))
+		var horizontal: bool = channel.size.x>channel.size.y
+		var length: int = maxi(channel.size.x,channel.size.y)
+		for start: int in range(0,length,4):
+			var shift := Vector2i(start,0) if horizontal else Vector2i(0,start)
+			var width: int = mini(length-start,4)
+			var piece := Rect2i(channel.position+shift,Vector2i(width,channel.size.y) if horizontal else Vector2i(channel.size.x,width))
+			if not _visible(canvas,piece,view):
+				continue
+			var covered: bool = false
+			for y: int in range(piece.position.y,piece.end.y):
+				for x: int in range(piece.position.x,piece.end.x):
+					covered=covered or occupied.has(Vector2i(x,y))
+			if covered:
+				continue
+			_tile(canvas,piece,Color("#8b917e"))
+			var water := Rect2i(piece.position+(Vector2i.DOWN if horizontal else Vector2i.RIGHT),piece.size-(Vector2i(0,2) if horizontal else Vector2i(2,0)))
+			_tile(canvas,water,Color("#4d7c83") if (start/4)%2==0 else Color("#557f87"))
+			var center: Vector2 = Grid.cell_to_world(water.get_center())
+			Art._stroke(canvas,center,Vector2(-32,-2),Vector2(15,5),Color("#83a4a4"),2)
+	for road: Rect2i in Layout.BOULEVARDS:
+		if not _visible(canvas,road,view):
+			continue
+		_tile(canvas,road,Color("#918976"))
+		_tile(canvas,road.grow(-1),Color("#c1b8a0"))
+		if road.intersects(Layout.INNER.grow(8)):
+			_paving(canvas,road.intersection(Layout.INNER.grow(10)),view,Color("#a7a38e"),3)
+	for entry: Array in Layout.GATES.slice(4):
+		var gate: Rect2i = entry[2]
+		for channel: Rect2i in Layout.PALACE_MOAT:
+			var bridge: Rect2i = channel.intersection(gate.grow(7))
+			if not bridge.has_area() or not _visible(canvas,bridge,view):
+				continue
+			_box(canvas,bridge,0,10,Color("#959581"),Color("#c6c6b1"))
+			var across: bool = channel.size.x>channel.size.y
+			var rail := Vector2i(1,bridge.size.y) if across else Vector2i(bridge.size.x,1)
+			var shift := Vector2i(bridge.size.x-1,0) if across else Vector2i(0,bridge.size.y-1)
+			for off: Vector2i in [Vector2i.ZERO,shift]:
+				_box(canvas,Rect2i(bridge.position+off,rail),10,12,Color("#aaa996"),Color("#e2ddca"))
+
+
+# 石纹模块：交错砖格只在靠近当前镜头的条带中绘制。
+static func _paving(canvas: Control, area: Rect2i, view: Rect2, ink: Color, spacing: int) -> void:
+	if not area.has_area() or not _visible(canvas,area,view):
+		return
+	for y: int in range(area.position.y,area.end.y,spacing):
+		var start: Vector2 = Grid.cell_to_world(Vector2i(area.position.x,y))
+		Art._stroke(canvas,start,Vector2.ZERO,Grid.cell_to_world(Vector2i(area.size.x-1,0)),ink,2)
+		for x: int in range(area.position.x+posmod(y,2)*2,area.end.x,spacing*2):
+			var at: Vector2 = Grid.cell_to_world(Vector2i(x,y))
+			Art._stroke(canvas,at,Vector2.ZERO,Grid.cell_to_world(Vector2i(0,mini(spacing,area.end.y-y))),ink,1.8)
 
 
 # 城墙模块：长墙按区块裁剪，拐角、墙台和女墙保有可辨识的轮廓。
 static func walls(canvas: Control, view: Rect2, palace: bool) -> void:
 	var bounds: Rect2i = Layout.INNER if palace else Layout.OUTER
-	var main: Color = Color("#923f35") if palace else Color("#737676")
-	var rim: Color = Color("#c58d55") if palace else Color("#adb3ad")
+	var main: Color = Color("#a1483e") if palace else Color("#737676")
+	var rim: Color = Color("#c69a52") if palace else Color("#adb3ad")
 	for wall: Rect2i in Layout.walls(bounds, palace):
 		var long_x: bool = wall.size.x > wall.size.y
 		var count: int = wall.size.x if long_x else wall.size.y
@@ -45,6 +89,13 @@ static func walls(canvas: Control, view: Rect2, palace: bool) -> void:
 			if not _visible(canvas, segment, view):
 				continue
 			var high: float = 80.0 if palace else 102.0
+			if palace:
+				_box(canvas,segment,0,17,Color("#8c8d7e"),Color("#b4b1a0"))
+				_box(canvas,segment,17,high-17,main,rim)
+				var cap: PackedVector2Array = canvas._footprint_outline(segment.position,segment.size,true)
+				for face: int in [1,2]:
+					Art._stroke(canvas,Vector2.ZERO,cap[face]-Vector2(0,high-9),cap[face+1]-Vector2(0,high-9),Color("#e4ba63"),7)
+				continue
 			_box(canvas, segment, 0.0, high, main, rim)
 			for merlon: int in range(0, length, 3):
 				var edge := Vector2i(merlon, span.y - 1) if long_x else Vector2i(span.x - 1, merlon)
@@ -54,6 +105,11 @@ static func walls(canvas: Control, view: Rect2, palace: bool) -> void:
 # 地标模块：前朝、后宫、祀典、园林与内务使用不同形制。
 static func landmark(canvas: Control, record: Dictionary) -> void:
 	var area := Rect2i(Vector2i(record["cell"][0],record["cell"][1]), record["size"])
+	if record["id"].begins_with("capital/tower_"):
+		_box(canvas,area,0,132,Color("#995047"),Color("#bcac8d"))
+		_roof(canvas,area,143,GOLD,29)
+		_roof(canvas,area.grow(-1),172,GOLD.lightened(0.1),19)
+		return
 	match record["def_id"]:
 		"gate_ns", "gate_ew":
 			_gate(canvas, area, record["def_id"] == "gate_ns", not record["id"].begins_with("capital/palace_"))
@@ -73,16 +129,34 @@ static func landmark(canvas: Control, record: Dictionary) -> void:
 			_hall(canvas, Rect2i(area.end - Vector2i(6,11), Vector2i(5,8)), RUBY, 42.0, false)
 		_:
 			var royal: bool = record["def_id"] in ["ruby", "gold"]
-			var roof: Color = GOLD if record["def_id"] == "gold" else (RUBY if record["def_id"] == "ruby" else JADE)
+			var roof: Color = GOLD if royal else JADE
 			_tile(canvas, area, Color("#d2c3a5") if royal else Color("#a39378"))
 			var main: Rect2i = area.grow(-1)
 			if canvas.palace_cutaway and record["def_id"] in ["ruby","gold","jade","service"] and area.size.x >= 10:
 				_room(canvas, main, record["id"])
 			else:
-				_hall(canvas, main, roof, float(clampi(area.size.y * 9, 48, 155)), royal)
+				var height: float = float(clampi(area.size.y*9,48,155))
+				if royal:
+					_terrace(canvas,area,record["id"].ends_with("/ceremony"))
+				_hall(canvas,main,roof,height,royal)
+				_hostelry_front(canvas,main,height,true)
 			if area.size.x >= 18:
 				for offset: Vector2i in [Vector2i(2, area.size.y - 2), Vector2i(area.size.x - 3, area.size.y - 2)]:
 					_incense(canvas, area.position + offset)
+
+
+# 御阶：正殿以浅石三级月台、阶梯和栏柱抬高地面层次。
+static func _terrace(canvas: Control, area: Rect2i, principal: bool) -> void:
+	var count: int = 3 if principal else 2
+	for layer: int in range(count):
+		var deck: Rect2i = area.grow(-layer)
+		_box(canvas,deck,layer*7.0,7,Color("#a9a99c"),Color("#ded7c4"))
+	var mouth: Vector2i = Vector2i(area.get_center().x-2,area.end.y-3)
+	for step: int in range(4):
+		_box(canvas,Rect2i(mouth+Vector2i(0,step-1),Vector2i(4,1)),0,(4-step)*6.0,Color("#b0b0a3"),Color("#e1deca"))
+	for x: int in range(area.position.x+2,area.end.x-1,3):
+		if absi(x-area.get_center().x)>3:
+			_box(canvas,Rect2i(x,area.end.y-2,1,1),14,14,Color("#a9aa9c"),Color("#e9e2d0"))
 
 
 # 内景模块：揭开屋顶后显示不同用途的家具、隔扇、地毯和矮墙。
@@ -193,12 +267,20 @@ static func _gate(canvas: Control, area: Rect2i, ns: bool, outer: bool) -> void:
 
 # 府邸模块：十五格院区包含正厅、东西厢房、穿院路、水池与植栽。
 static func manor(canvas: Control, cell: Vector2i, extent: Vector2i, tier: int, front: int = 0) -> void:
+	if extent.x<15:
+		var spot: Vector2 = Grid.cell_to_world(cell)+Grid.cell_to_world(extent-Vector2i.ONE)*0.5
+		Art._house(canvas,spot,47,40,Color("#4f5e65"),Color("#cbb99b"),"timber",1.52,front)
+		Art._well(canvas,spot+Vector2(-37,20),0.72)
+		return
 	var area := Rect2i(cell,extent)
 	var slate := Color("#546069")
 	var fortified: bool = tier==4
 	var wall: Color = Color("#8f8876") if fortified else Color("#d3c6a9")
 	var height: float = 60.0 if fortified else 28.0
-	_tile(canvas,area,Color("#b4a383"))
+	_tile(canvas,area,Color("#ac9e81"))
+	_tile(canvas,area.grow(-1),Color("#c7b99a"))
+	var paving: Rect2i = _court_plot(area,Rect2i(5,5,4,9),front)
+	_paving(canvas,paving,Rect2(Grid.cell_to_world(area.get_center())-Vector2(1200,1200),Vector2(2400,2400)),Color("#a49e89"),1)
 	_tile(canvas,_court_plot(area,Rect2i(6,4,3,11),front),Color("#d6c8ad"))
 	if tier==1:
 		Art._well(canvas,Grid.cell_to_world(_court_plot(area,Rect2i(5,8,1,1),front).position),1.8)
@@ -232,7 +314,12 @@ static func manor(canvas: Control, cell: Vector2i, extent: Vector2i, tier: int, 
 		_box(canvas,_court_plot(area,section,front),0,height,wall,slate)
 	_box(canvas,_court_plot(area,Rect2i(6,13,1,2),front),0,46,wall,slate)
 	_box(canvas,_court_plot(area,Rect2i(8,13,1,2),front),0,46,wall,slate)
-	_roof(canvas,_court_plot(area,Rect2i(6,13,3,2),front),51,slate,21)
+	var gate: Rect2i = _court_plot(area,Rect2i(6,13,3,2),front)
+	_roof(canvas,gate,51,slate,21)
+	for side: int in [-1,1]:
+		var lantern: Vector2 = Grid.cell_to_world(gate.get_center())+Vector2(side*22,-32)
+		Art._pixel(canvas,lantern,Vector2(-3,-1),Vector2(7,11),Color("#a44336"))
+		Art._pixel(canvas,lantern,Vector2(-2,1),Vector2(5,7),Color("#e39550"))
 	if fortified:
 		for local: Vector2i in [Vector2i(0,0),Vector2i(13,0),Vector2i(0,13),Vector2i(13,13)]:
 			var tower: Rect2i = _court_plot(area,Rect2i(local,Vector2i(2,2)),front)
