@@ -239,7 +239,7 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 36
+		data["version"] = 37
 		data["building_permits"] = building_permits.duplicate(true)
 		Rural.sync_titles(self)
 		data["chancery"] = chancery.duplicate(true)
@@ -257,7 +257,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -384,7 +384,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 			return null
 	if version >= 27 and not HouseEconomy.restore(state, data.get("household_economy")):
 		return null
-	if version >= 30 and not Works.restore(state,data.get("royal_works"),version>=32,version>=35):
+	if version >= 30 and not Works.restore(state,data.get("royal_works"),version>=32,version>=35,version>=37):
 		return null
 	if state.capital_layout:
 		if version >= 31:
@@ -680,7 +680,8 @@ func construction_crews() -> Dictionary:
 			continue
 		var owner: int = builder_owner(record)
 		if owner==-3:
-			crews[record["id"]]=2 if record["work_done"]<record["work_required"]-1 else 0
+			var order: Dictionary = Works.order_at(self,record["cell"])
+			crews[record["id"]]=Works.Labor.count(order) if Works.Labor.working(self,order) and record["work_done"]<record["work_required"]-1 else 0
 		elif not used.has(owner):
 			used[owner]=true
 			crews[record["id"]]=builders if owner==-1 else (1 if owner==-2 or households[owner]["adults"]>0 else 0)
@@ -702,7 +703,10 @@ func workforce_capacity() -> int:
 
 # 统计模块：施工岗位计入可就业人口，保持人口与岗位守恒。
 func idle_workers() -> int:
-	return workforce_capacity() - (builders - estate_builders) - (production_workers() - Estate.production_count(self)) - Army.people(troops, true)
+	var contracted: int = 0
+	for amount: int in Works.Labor.assigned(self).values():
+		contracted+=amount
+	return workforce_capacity()-contracted-(builders-estate_builders)-(production_workers()-Estate.production_count(self))-Army.people(troops,true)
 
 
 # 领主空闲人数：只计独立编额，不向居民或军队岗位借用。

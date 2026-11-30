@@ -79,6 +79,7 @@ func _run() -> void:
 	_check_investment()
 	_check_player_view()
 	_check_royal_works()
+	_check_road_hiring()
 	_check_manor_permits()
 	_check_legacy_road_acceptance()
 	_check_rural_migration()
@@ -186,7 +187,7 @@ func _check_royal_works() -> void:
 	_check(awarded.size()==1 and awarded[0]["owner"]==orders[0]["owner"] and awarded[0]["finished"]==0,"承建户档案缺少中标记录")
 	Clock.new(world).advance(25)
 	var roadwork: Dictionary = works.road_site(world,[road.x,road.y])
-	_check(not roadwork.is_empty() and roadwork["work_done"]==25 and world.royal_works["paid"]==0,"未按施工进度修路或提前支付工程款")
+	_check(not roadwork.is_empty() and roadwork["work_done"]>=25 and world.royal_works["paid"]==0,"未按施工进度修路或提前支付工程款")
 	_check(State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))!=null,"道路承包工地和占位不能同时读档")
 	var reserved_wood: int = world.resources["wood"]
 	var reserved_stone: int = world.resources["stone"]
@@ -319,11 +320,13 @@ func _check_legacy_road_acceptance() -> void:
 	_check(service.publish(world,coordinate)["ok"],"测试街道发标失败")
 	world.paused=false
 	Clock.new(world).advance(State.DAY_TICKS)
+	Clock.new(world).advance(1)
 	var raw: Dictionary = world.snapshot()
 	raw["version"]=34
 	raw["royal_works"].erase("tenders")
 	var order: Dictionary = raw["royal_works"]["roads"][0]
 	order.erase("stock")
+	order.erase("hire")
 	raw["chancery"]["items"]=[]
 	for record: Dictionary in raw["buildings"]:
 		if record["def_id"]=="b_road":
@@ -379,3 +382,43 @@ func _check_manor_permits() -> void:
 	_check(State.Permits.submit(world,"b_manor",at,true,0,3),"释放地块后不能重新申请")
 	_check(State.Permits.rule(world,world.building_permits[0],true)["reason"]=="","准予建造后没有开工")
 	_check(world.buildings.back()["level"]==3 and world.buildings.back()["state"]=="constructing","开工丢失宅院等级")
+
+# 招工竞争：两条路竞争两名居民，下一次换班仍未招齐就由玩家决定是否重发。
+func _check_road_hiring() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	Economy.activate(world,71342)
+	for family: Dictionary in world.household_economy["families"]:
+		family["cash"]=500
+	var works = State.Works
+	var first:=Vector2i(20,14)
+	var second:=Vector2i(24,14)
+	_check(works.publish(world,first)["ok"] and works.publish(world,second)["ok"],"双工程样本无法发标")
+	world.last_settled_day=1
+	world.tick=State.DAY_TICKS
+	# 以原有人口模拟官府和其他生产已占用余下岗位。
+	world.builders=world.workforce_capacity()-2
+	works.settle(world)
+	var orders: Array = world.royal_works["roads"]
+	if orders.size()!=2:
+		_check(false,"第二条工程未保留")
+		return
+	works.advance_contracts(world)
+	var active: int = 0
+	var waiting: Dictionary = {}
+	for order: Dictionary in orders:
+		if works.Labor.working(world,order):
+			active+=1
+		else:
+			waiting=order
+	_check(active==1 and world.idle_workers()==0 and not waiting.is_empty(),"两条工程重复占用同一批工人")
+	if waiting.is_empty():
+		return
+	_check(works.road_site(world,waiting["cell"]).is_empty() and works.road_status(world,waiting).begins_with("待招工"),"缺人仍然开工")
+	world.builders=world.workforce_capacity()
+	world.tick+=State.DAY_TICKS*3
+	works.Labor.hire(world)
+	_check(waiting["hire"]["alerted"] and works.resolve_shortage(world,waiting,false).is_empty(),"逾期不能延期")
+	world.tick+=State.DAY_TICKS*3
+	works.Labor.hire(world)
+	_check(works.resolve_shortage(world,waiting,true).is_empty() and waiting["owner"]==-1,"重发工程没有归还工班或退出旧中标状态")

@@ -100,6 +100,7 @@ var tender_reserve: Dictionary = {}
 var permit_cells: Dictionary = {}
 var tender_orders: Array = []
 var road_labels: Dictionary = {}
+var pending_road_labels: Dictionary = {}
 var equipment_cells: Dictionary = {}
 var motion_layer: Control
 var art_canvas: CanvasItem
@@ -343,6 +344,14 @@ func _draw() -> void:
 		if Rect2(Vector2.ZERO,size).grow(140).has_point(world_to_screen(Grid.cell_to_world(point))):
 			var outline: PackedVector2Array = _footprint_outline(point,Vector2i(3,3))
 			draw_colored_polygon(outline,Color("#bc9e5488" if order["owner"]<0 else "#6591af88"))
+			if zoom_level>=0.15 and pending_road_labels.has(point):
+				var text: String = pending_road_labels[point]
+				var pos: Vector2 = world_to_screen(Grid.cell_to_world(point+Vector2i.ONE))+Vector2(0,22)
+				var font: Font = ThemeDB.fallback_font
+				var wide: float = font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
+				pos.x-=wide*0.5
+				draw_rect(Rect2(pos-Vector2(4,12),Vector2(wide+8,16)),Color("#28291fec"))
+				draw_string(font,pos,text,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#f5dfae"))
 	if court_edit >= 0:
 		var court: Rect2i = Courts.AREAS[court_edit]
 		_outline_building(court.position,court.size)

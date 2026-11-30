@@ -45,7 +45,7 @@ static func describe(world: RefCounted, id: String) -> Dictionary:
 		if sponsor==-3:
 			var order: Dictionary = world.Works.order_at(world,building["cell"])
 			state_text="%s承建 · %s" % [world.household_name(order["owner"]),world.Works.road_status(world,order)]
-			if crew==0:
+			if crew==0 and building["work_done"]>=building["work_required"]-1:
 				metrics["progress"]="已铺设"
 		elif queue>1:
 			state_text="等待前序工地"

@@ -1,6 +1,7 @@
 ## 文件用途：处理皇家木石销售、居民自建、道路工程招标和店铺入股。
 extends RefCounted
 
+const Labor = preload("res://scripts/road_labor.gd")
 const Market = preload("res://scripts/district_market.gd")
 const Catalog = Market.Catalog
 const Streets = Market.Streets
@@ -92,16 +93,19 @@ static func advance_contracts(world: RefCounted) -> void:
 		if order["owner"]<0:
 			continue
 		var road: Dictionary = road_site(world,order["cell"])
+		if not Labor.working(world,order) and (road.is_empty() or road["work_done"]<road["work_required"]-1):
+			continue
 		if road.is_empty():
 			if world.next_building_id>=1000000 or world.buildings.size()>=256:
 				continue
 			var at := Vector2i(order["cell"][0],order["cell"][1])
 			Market.found(world,at,Catalog.for_construction("b_road",true),world.DAY_TICKS)
 			road=world.buildings.back()
+			world.post_report("工程","道路招工开工","%s在 (%d,%d) 招齐 %d 名工人，工班开工。" % [world.household_name(order["owner"]),at.x,at.y,Labor.count(order)])
 		if road["work_done"]>=road["work_required"]-1:
 			_accept(world,order,road)
 		else:
-			road["work_done"]+=1
+			road["work_done"]=mini(road["work_required"]-1,road["work_done"]+maxi(1,Labor.count(order)/2))
 
 
 # 工程账：中标预留木石；验收一次结清工程款、材料费和剩余预算。
@@ -159,6 +163,13 @@ static func road_status(world: RefCounted, order: Dictionary) -> String:
 	if not road.is_empty() and road["work_done"]>=road["work_required"]-1:
 		var reason: String = _blocking_reason(world,order)
 		return reason if not reason.is_empty() else "待验收"
+	if order.has("hire"):
+		var terms: Dictionary = order["hire"]
+		if terms["alerted"] and world.current_day()>terms["deadline"] and road.is_empty():
+			return "招工逾期"
+		if not Labor.working(world,order):
+			return "%s %d/%d · 工钱%d金/日" % ["待招工" if road.is_empty() else "待复工",Labor.count(order),Labor.MINIMUM,terms["wage"]]
+		return "施工中 · %d人" % Labor.count(order)
 	return "施工中"
 
 
@@ -190,7 +201,37 @@ static func settle(world: RefCounted) -> void:
 	for order: Dictionary in world.royal_works["roads"]:
 		if order["owner"]<0 and day>order["posted"] and _has_stock(world):
 			_award(world,order,active,day)
+	Labor.hire(world)
 	_build_home(world,day)
+
+
+# 逾期处置：玩家可以延长招工或保留预算重新发标，未开工的人手与木石归还。
+static func resolve_shortage(world: RefCounted, order: Dictionary, rebid: bool) -> String:
+	if not world.royal_works["roads"].has(order) or not order.has("hire") or not order["hire"]["alerted"] or not road_site(world,order["cell"]).is_empty():
+		return "当前工程还不能办理这项处置"
+	var point: Array = order["cell"]
+	if not rebid:
+		order["hire"]["deadline"]=world.current_day()+2
+		order["hire"]["alerted"]=false
+		world.post_report("工程","道路招工延期","(%d,%d) 延长招工两日。" % point)
+		return ""
+	if order["stock"] and (world.resources["wood"]>1000000000-ROAD_STOCK.x or world.resources["stone"]>1000000000-ROAD_STOCK.y):
+		return "库存已满，暂不能退回备料"
+	if order["stock"]:
+		world.resources["wood"]+=ROAD_STOCK.x
+		world.resources["stone"]+=ROAD_STOCK.y
+	for entry: Dictionary in world.royal_works["tenders"]:
+		if entry["cell"]==point and entry["owner"]==order["owner"] and entry["finished"]==0:
+			entry["finished"]=-1
+			break
+	order["owner"]=-1
+	order["bid"]=0
+	order["due"]=0
+	order["stock"]=false
+	order["posted"]=world.last_settled_day
+	order.erase("hire")
+	world.post_report("工程","道路重新招标","(%d,%d) 重新招标，预算继续预留。" % point)
+	return ""
 
 
 # 资金保护：材料收入及未用预算都须可完整入账。
@@ -201,6 +242,10 @@ static func rights_blocked(world: RefCounted, refund: int, materials: int) -> bo
 # 投标：家资、商业地产及成人资格设置门槛，同户同时承建一项。
 static func _award(world: RefCounted, order: Dictionary, active: Dictionary, day: int) -> void:
 	var best: int = ROAD_BUDGET+1
+	var best_score: int = 1000000
+	var estimate: int = 0
+	var available: int = world.idle_workers()
+	var material_cost: int = price(ROAD_STOCK.x,ROAD_STOCK.y)
 	var owner: int = -1
 	var assets: Dictionary = world.household_economy["property"]
 	var merchants: Dictionary = {}
@@ -214,9 +259,13 @@ static func _award(world: RefCounted, order: Dictionary, active: Dictionary, day
 		if family["cash"] + family["land"]*14 + (85 if merchants.has(index) else 0) < 240:
 			continue
 		var offer: int = 30 + posmod(hash(Vector3i(world.household_economy["seed"],order["posted"],index)),13)
-		if offer < best:
-			best = offer
-			owner = index
+		var time: int = Labor.estimate(family["cash"],available,offer-material_cost)
+		var score: int = offer+time*3
+		if score<best_score or (score==best_score and offer<best):
+			best_score=score
+			estimate=time
+			best=offer
+			owner=index
 	if owner>=0 and world.next_building_id<1000000 and world.buildings.size()<256:
 		_reserve_stock(world)
 		order["stock"]=true
@@ -224,15 +273,15 @@ static func _award(world: RefCounted, order: Dictionary, active: Dictionary, day
 		order["bid"] = best
 		order["due"] = day+1
 		active[owner] = true
-		var at := Vector2i(order["cell"][0],order["cell"][1])
-		Market.found(world,at,Catalog.for_construction("b_road",true),world.DAY_TICKS)
+		order["hire"]=Labor.blank()
+		order["hire"]["deadline"]=world.current_day()+2
 		_remember(world,owner,order["cell"],world.current_day(),best,0)
-		_report_award(world,owner,order["cell"],best)
+		world.post_report("工程","道路工程中标","%s以 %d 金中标 (%d,%d)，按报价和预计工期择优，估计 %.1f 日，至少招齐2人才开工。" % [world.household_name(owner),best,order["cell"][0],order["cell"][1],estimate*0.5])
 
 
 # 中标奏报：统一实时中标和旧档缺失记录的文本格式。
 static func _report_award(world: RefCounted, owner: int, cell: Array, bid: int) -> void:
-	world.post_report("工程","道路工程中标","%s以 %d 金中标 (%d,%d)，已安排工班施工。" % [world.household_name(owner),bid,cell[0],cell[1]])
+	world.post_report("工程","道路工程中标","%s以 %d 金中标 (%d,%d)，等待民间招工，至少2人才能开工。" % [world.household_name(owner),bid,cell[0],cell[1]])
 
 
 # 承建户档案：业主索引不随户名变化，独立于有长度限制的普通奏章。
@@ -383,7 +432,7 @@ static func distribute(world: RefCounted, shop_id: String, net_profit: int) -> i
 
 
 # 恢复模块：核验产权、工程时间与地块，保证旧档和坏档都可安全判断。
-static func restore(world: RefCounted, raw: Variant, modern: bool, contract_history: bool = false) -> bool:
+static func restore(world: RefCounted, raw: Variant, modern: bool, contract_history: bool = false, hire_enabled: bool = false) -> bool:
 	if not raw is Dictionary or raw.size()!=(10 if contract_history else (9 if modern else 8)):
 		return false
 	var loaded: Dictionary = initial()
@@ -424,7 +473,7 @@ static func restore(world: RefCounted, raw: Variant, modern: bool, contract_hist
 		return false
 	var occupied: Dictionary = world.occupied_cells()
 	for order: Variant in raw["roads"]:
-		if not order is Dictionary or order.size()!=(6 if contract_history else 5) or not order.get("cell") is Array or order["cell"].size()!=2:
+		if not order is Dictionary or order.size()!=(7 if hire_enabled and order.has("hire") else (6 if contract_history else 5)) or not order.get("cell") is Array or order["cell"].size()!=2:
 			return false
 		if not _integer(order["cell"][0],-Grid.WORLD_LIMIT,Grid.WORLD_LIMIT) or not _integer(order["cell"][1],-Grid.WORLD_LIMIT,Grid.WORLD_LIMIT):
 			return false
@@ -447,6 +496,11 @@ static func restore(world: RefCounted, raw: Variant, modern: bool, contract_hist
 		if not Place.check_building(cell,Catalog.for_construction("b_road",true),occupied,true,false)["ok"]:
 			return false
 		var normalized: Dictionary = {"cell":[cell.x,cell.y],"posted":int(order["posted"]),"owner":int(order["owner"]),"due":int(order["due"]),"bid":int(order["bid"]),"stock":bool(order.get("stock",false))}
+		if hire_enabled and order.has("hire"):
+			var hire: Variant = Labor.restore(world,order["hire"])
+			if hire==null or order["owner"]<0:
+				return false
+			normalized["hire"]=hire
 		loaded["roads"].append(normalized)
 		occupied.merge(reserved([normalized]))
 	if contract_history:
@@ -476,6 +530,10 @@ static func restore(world: RefCounted, raw: Variant, modern: bool, contract_hist
 		if not unresolved.is_empty():
 			return false
 	world.royal_works = loaded
+	var contracted: Dictionary = Labor.assigned(world)
+	for owner: int in contracted:
+		if contracted[owner]>world.households[owner]["adults"]:
+			return false
 	return world.buildings.size()+pending_slots(world)<=256
 
 

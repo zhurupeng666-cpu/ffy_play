@@ -100,15 +100,16 @@ static func settle(world: RefCounted) -> Dictionary:
 	var families: Array = state["families"]
 	var jobs: Array[Dictionary] = []
 	var fishing: Dictionary = _fishing_access(world)
-	var public_jobs: int = world.workforce_capacity() - world.idle_workers()
+	var contracts: Dictionary = Works.Labor.assigned(world)
+	var public_jobs: Dictionary = Works.Labor.public_slots(world,contracts)
 	var shops: Dictionary = _by_trade(world)
 	var fields: Dictionary = Fields.active_fields(world) if world.capital_layout else {}
 	for offset: int in range(families.size()):
 		var index: int = (offset + day) % families.size()
 		var adults: int = world.households[index]["adults"]
 		# 官府和军队先占用人手，轮换分摊，避免永远扣在最早登记的家庭。
-		var assigned: int = mini(adults, maxi(0, public_jobs))
-		public_jobs -= assigned
+		var assigned: int = public_jobs[index]
+		adults-=int(contracts.get(index,0))
 		families[index]["hired"] = 0
 		families[index]["income"] = 0
 		families[index]["tax"] = 0

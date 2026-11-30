@@ -48,6 +48,8 @@ var legacy_economy_fixture: bool = false
 var auto_lifecycle_for_test: bool = false
 var automatic_lifecycle: bool = false
 var works_totals: Label
+var overdue_roads: OptionButton
+var overdue_actions: HBoxContainer
 var tender_notice: Button
 var tender_seen: Dictionary = {}
 var tender_unread: Array[Dictionary] = []
@@ -679,6 +681,11 @@ func _build_management_drawer(columns: HBoxContainer) -> void:
 		panel = _data_section(town_page,town_sections)
 		works_totals = _label("")
 		_button(_row(),"撤回最早的待投标工程",_cancel_tender)
+		overdue_roads=OptionButton.new()
+		panel.add_child(overdue_roads)
+		overdue_actions=_row()
+		_button(overdue_actions,"延长招工",_resolve_road_shortage.bind(false))
+		_button(overdue_actions,"重新招标",_resolve_road_shortage.bind(true))
 	town_picker.item_selected.connect(_show_data_section.bind(town_sections))
 	_show_data_section(0, town_sections)
 
@@ -725,7 +732,37 @@ func _refresh_works() -> void:
 	if town_map.permit_cells!=permits:
 		town_map.permit_cells=permits
 		town_map._update_preview()
+	var wanted: Array = [] if overdue_roads.selected<0 else overdue_roads.get_item_metadata(overdue_roads.selected)
+	overdue_roads.clear()
+	var selected: int = 0
+	var pending_labels: Dictionary = {}
+	for order: Dictionary in data["roads"]:
+		var point: Array = order["cell"]
+		if order["owner"]>=0 and Works.road_site(world,point).is_empty():
+			pending_labels[Vector2i(point[0],point[1])]=Works.road_status(world,order)
+		if order.get("hire",{}).get("alerted",false):
+			overdue_roads.add_item("逾期街道 (%d,%d)" % point)
+			overdue_roads.set_item_metadata(overdue_roads.item_count-1,point.duplicate())
+			if point==wanted:
+				selected=overdue_roads.item_count-1
+	if pending_labels!=town_map.pending_road_labels:
+		town_map.pending_road_labels=pending_labels
+		town_map.queue_redraw()
+	overdue_roads.visible=overdue_roads.item_count>0
+	overdue_actions.visible=overdue_roads.visible
+	if overdue_roads.visible:
+		overdue_roads.select(selected)
 	_refresh_tender_notice()
+
+
+# 招工处置：从已逾期的工程中选择路段，变化留入奏章。
+func _resolve_road_shortage(rebid: bool) -> void:
+	if overdue_roads.selected<0:
+		return
+	var order: Dictionary = Works.order_at(world,overdue_roads.get_item_metadata(overdue_roads.selected))
+	var answer: String = Works.resolve_shortage(world,order,rebid)
+	status_label.text="已处理道路承包" if answer.is_empty() else answer
+	_refresh()
 
 
 # 通知索引：承建户与中标日绑定，跨帧刷新不会重复提醒。
@@ -1198,6 +1235,14 @@ func _show_resident_row(row: int) -> void:
 		if owner==i and stake>0:
 			var share_text: String = " · 持股 %d%%" % stake if stake<100 else ""
 			details.append("地籍 · "+town_map.building_title(record["id"]) + " (%d,%d)" % [record["cell"][0],record["cell"][1]]+share_text)
+	var workers: int = Works.Labor.assigned(world).get(i,0)
+	if workers>0:
+		details.append("本户受聘工人 · %d 人" % workers)
+	for order: Dictionary in world.royal_works["roads"]:
+		var hired: Dictionary = order.get("hire",{})
+		var working: int = hired.get("crew",{}).get(str(i),0)
+		if working>0:
+			details.append("道路 (%d,%d) · %d 人 · 每人日薪 %d 金" % [order["cell"][0],order["cell"][1],working,hired["wage"]])
 	details.append_array(["","[b]工程中标历史[/b]"])
 	var found: bool = false
 	var tenders: Array = world.royal_works["tenders"]
@@ -1951,8 +1996,11 @@ func _refresh_workforce_tooltips() -> void:
 	workforce.get_parent().get_parent().get_parent().tooltip_text = "人口%d − 被抚养%d = 劳动力%d" % [
 		world.population, world.dependents, world.workforce_capacity(),
 	]
-	idle.get_parent().get_parent().get_parent().tooltip_text = "劳动力%d − 施工%d − 生产%d − 军职%d = 可用%d" % [
-		world.workforce_capacity(), world.builders - world.estate_builders, world.production_workers() - Estate.production_count(world), Army.people(world.troops, true), world.idle_workers(),
+	var hired: int = 0
+	for count: int in Works.Labor.assigned(world).values():
+		hired+=count
+	idle.get_parent().get_parent().get_parent().tooltip_text = "劳动力%d − 皇家施工%d − 生产%d − 军职%d − 承包工%d = 可用%d" % [
+		world.workforce_capacity(), world.builders - world.estate_builders, world.production_workers() - Estate.production_count(world), Army.people(world.troops,true),hired,world.idle_workers(),
 	]
 
 
