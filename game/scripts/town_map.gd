@@ -97,6 +97,7 @@ var work_areas: Dictionary = {}
 var ready_infrastructure: Dictionary = {}
 var street_cells: Dictionary = {}
 var tender_reserve: Dictionary = {}
+var permit_cells: Dictionary = {}
 var tender_orders: Array = []
 var road_labels: Dictionary = {}
 var equipment_cells: Dictionary = {}
@@ -672,7 +673,7 @@ func _update_preview() -> void:
 	if not Grid.contains(hovered):
 		preview_result = {"ok": false, "code": "NO_ANCHOR", "reason": "请将鼠标移到地图内", "cells": []}
 	else:
-		var taken: Dictionary = occupied_cells if capital_buildings.is_empty() else occupied_cells.merged(Capital.occupation()).merged(tender_reserve)
+		var taken: Dictionary = occupied_cells if capital_buildings.is_empty() else occupied_cells.merged(Capital.occupation()).merged(tender_reserve).merged(permit_cells)
 		preview_result = Placement.check_building(hovered, active_definition, taken, not capital_buildings.is_empty())
 		if preview_result["ok"] and active_definition.get("id") == "b_house" and not capital_buildings.is_empty():
 			var front: int = Streets.direction(hovered, active_definition.get("footprint"), street_cells)
@@ -1107,7 +1108,7 @@ func _draw_map_objects(visible_objects: Rect2, decorate: bool) -> void:
 			elif record["def_id"] in ["b_restaurant","b_inn","b_tavern"] and record.get("large",false):
 				CapitalArt.hostelry(self,Rect2i(building_faces[drawing_building]["anchor"],Catalog.footprint(record)),record["def_id"],Streets.for_record(record,street_cells))
 			elif record["def_id"] == "b_manor" and record.get("large", false):
-				CapitalArt.manor(self, building_faces[drawing_building]["anchor"], Catalog.footprint(record), property.get(record["id"], -2) in court_houses, Streets.for_record(record, street_cells))
+				CapitalArt.manor(self,building_faces[drawing_building]["anchor"],Catalog.footprint(record),record["level"],Streets.for_record(record,street_cells))
 			elif compound:
 				CompoundArt.draw_compound(self, record["def_id"], center)
 			elif worksite:
@@ -1249,7 +1250,7 @@ func building_title(id: String) -> String:
 				return "宽街"
 			if property.has(id):
 				if record["def_id"] == "b_manor" and record.get("large", false):
-					return "官员府邸" if property[id] in court_houses else "富商府邸"
+					return ["","殷实商宅","豪商大院","江南园林府邸","防御堡垒府邸"][record["level"]]
 				if record["def_id"] == "b_farm":
 					return farm_names.get(id,"民田")
 				if record["def_id"] == "b_fishery":

@@ -22,6 +22,7 @@ const Population = preload("res://scripts/population_service.gd")
 const DistrictMarket = preload("res://scripts/district_market.gd")
 const Capital = preload("res://scripts/capital_layout.gd")
 const Courts = preload("res://scripts/palace_courtyards.gd")
+const Permits = preload("res://scripts/building_permits.gd")
 const Book = preload("res://scripts/memorial_book.gd")
 const Rural = preload("res://scripts/rural_belt.gd")
 const Works = preload("res://scripts/royal_works.gd")
@@ -35,6 +36,7 @@ var population: int = Population.START_POPULATION
 var household_economy: Dictionary = {}
 var capital_layout: bool = false
 var palace_decor: Dictionary = Courts.initial()
+var building_permits: Array[Dictionary] = []
 var royal_works: Dictionary = Works.initial()
 var chancery: Dictionary = Book.initial()
 var resident_register: Array = []
@@ -237,7 +239,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 35
+		data["version"] = 36
+		data["building_permits"] = building_permits.duplicate(true)
 		Rural.sync_titles(self)
 		data["chancery"] = chancery.duplicate(true)
 		data["capital_layout"] = true
@@ -254,7 +257,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -403,6 +406,13 @@ static func from_snapshot(data: Variant) -> RefCounted:
 			return null
 		if version<35:
 			Works.recover_history(state)
+		if version<36:
+			for record: Dictionary in state.buildings:
+				if record["def_id"]=="b_manor":
+					var owner: int = state.household_economy["property"][record["id"]]
+					record["level"]=maxi(1,Permits.manor_level(state,owner))
+		elif not Permits.restore(state,data.get("building_permits")):
+			return null
 	if state.idle_workers() < 0 or state.population > state.housing_capacity():
 		return null
 	return state
@@ -458,6 +468,7 @@ func occupied_cells() -> Dictionary:
 	var occupied: Dictionary = Capital.occupation().duplicate() if capital_layout else {}
 	if capital_layout:
 		occupied.merge(Works.reserved(royal_works["roads"]))
+		occupied.merge(Permits.reserved(building_permits))
 	for record: Dictionary in buildings:
 		var anchor: Vector2i = Vector2i(int(record["cell"][0]), int(record["cell"][1]))
 		for cell: Vector2i in Placement.footprint_cells(anchor, Catalog.footprint(record)):
@@ -497,7 +508,7 @@ func _restore_buildings(data: Dictionary) -> bool:
 		var definition: Resource = Catalog.find(raw["def_id"])
 		if definition == null or not raw.get("cell") is Array or raw["cell"].size() != 2:
 			return false
-		if not _valid_cell(raw["cell"], int(data["version"])) or not _valid_integer(raw.get("level"), 1, 1) or raw.get("state") not in ["ready", "constructing"]:
+		if not _valid_cell(raw["cell"], int(data["version"])) or not _valid_integer(raw.get("level"),1,4 if int(data["version"])>=36 and raw["def_id"]=="b_manor" else 1) or raw.get("state") not in ["ready", "constructing"]:
 			return false
 		var anchor: Vector2i = Vector2i(int(raw["cell"][0]), int(raw["cell"][1]))
 		if raw.has("large") and (not raw["large"] is bool or (raw["large"] and not Catalog.LARGE_SIZES.has(raw["def_id"]))):
@@ -562,7 +573,7 @@ func _restore_buildings(data: Dictionary) -> bool:
 			paid = Costs.normalize(raw["paid_cost"])
 		if raw["def_id"] == "b_hall" and paid != Costs.normalize({}):
 			return false
-		var record: Dictionary = {"id": id, "def_id": raw["def_id"], "cell": [anchor.x, anchor.y], "level": 1, "state": raw["state"], "work_done": done, "work_required": required, "workers": workers, "food_credit": credit, "material_credit": material_credit, "paid_cost": paid}
+		var record: Dictionary = {"id": id, "def_id": raw["def_id"], "cell": [anchor.x, anchor.y], "level": int(raw["level"]), "state": raw["state"], "work_done": done, "work_required": required, "workers": workers, "food_credit": credit, "material_credit": material_credit, "paid_cost": paid}
 		if raw.has("large"):
 			record["large"] = raw["large"]
 		if raw.has("front"):

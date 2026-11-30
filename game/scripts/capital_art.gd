@@ -192,19 +192,63 @@ static func _gate(canvas: Control, area: Rect2i, ns: bool, outer: bool) -> void:
 
 
 # 府邸模块：十五格院区包含正厅、东西厢房、穿院路、水池与植栽。
-static func manor(canvas: Control, cell: Vector2i, extent: Vector2i, noble: bool, front: int = 0) -> void:
-	if extent.x < 15:
-		Art.building(canvas, "b_manor", Grid.cell_to_world(cell) + Grid.cell_to_world(extent - Vector2i.ONE) * 0.5)
-		return
-	var area := Rect2i(cell, extent)
-	_tile(canvas, area, Color("#a99573"))
-	var color: Color = JADE if noble else RUBY
-	_manor_court(canvas, area, color, front, true)
-	_box(canvas, _court_plot(area, Rect2i(0,14,6,1), front), 0.0, 31.0, Color("#95664e"), Color("#6b685a"))
-	_box(canvas, _court_plot(area, Rect2i(9,14,6,1), front), 0.0, 31.0, Color("#95664e"), Color("#6b685a"))
-	_box(canvas, _court_plot(area, Rect2i(6,13,1,2), front), 0.0, 44.0, Color("#8c544a"), Color("#b19b79"))
-	_box(canvas, _court_plot(area, Rect2i(8,13,1,2), front), 0.0, 44.0, Color("#8c544a"), Color("#b19b79"))
-	_roof(canvas, _court_plot(area, Rect2i(6,13,3,2), front), 48.0, color, 18.0)
+static func manor(canvas: Control, cell: Vector2i, extent: Vector2i, tier: int, front: int = 0) -> void:
+	var area := Rect2i(cell,extent)
+	var slate := Color("#546069")
+	var fortified: bool = tier==4
+	var wall: Color = Color("#8f8876") if fortified else Color("#d3c6a9")
+	var height: float = 60.0 if fortified else 28.0
+	_tile(canvas,area,Color("#b4a383"))
+	_tile(canvas,_court_plot(area,Rect2i(6,4,3,11),front),Color("#d6c8ad"))
+	if tier==1:
+		Art._well(canvas,Grid.cell_to_world(_court_plot(area,Rect2i(5,8,1,1),front).position),1.8)
+		Art._crate(canvas,Grid.cell_to_world(_court_plot(area,Rect2i(3,11,1,1),front).position))
+	elif tier in [2,3]:
+		var pool := Rect2i(9,6,5,6) if tier==2 else Rect2i(3,5,9,8)
+		var scenery: Rect2i = _court_plot(area,pool,front)
+		_garden(canvas,scenery)
+		var edge: Vector2 = Grid.cell_to_world(scenery.position+Vector2i(1,1))
+		for leaf: int in range(5 if tier==2 else 10):
+			var lily: Vector2i = scenery.position+Vector2i(2+leaf%maxi(1,scenery.size.x-4),1+(leaf*3)%maxi(1,scenery.size.y-2))
+			var pond: Vector2 = Grid.cell_to_world(lily)+Vector2(9,-4)
+			Art._poly(canvas,pond,[Vector2(-5,0),Vector2(-1,-3),Vector2(6,-1),Vector2(4,3)],Color("#89a067"))
+			Art._pixel(canvas,pond,Vector2(0,-4),Vector2(3,3),Color("#d6a19a"))
+		Art._stroke(canvas,edge,Vector2.ZERO,Vector2(-5,-48),Color("#82694c"),6)
+		for branch: int in range(5):
+			Art._stroke(canvas,edge,Vector2(-6,-50),Vector2(-32+branch*11,-42),Color("#8ca56a"),7)
+			Art._stroke(canvas,edge,Vector2(-32+branch*11,-42),Vector2(-35+branch*12,-19),Color("#698956"),5)
+		_manor_hall(canvas,_court_plot(area,Rect2i(11,10,3,2),front),slate,39.0,false)
+	else:
+		for column: int in [3,10]:
+			var stores: Vector2 = Grid.cell_to_world(_court_plot(area,Rect2i(column,10,1,1),front).position)
+			Art._cask(canvas,stores,Color("#ae8652"))
+			Art._cask(canvas,stores+Vector2(14,5),Color("#ae8652"))
+	for segment: Rect2i in [Rect2i(0,0,15,1),Rect2i(0,1,1,13),Rect2i(14,1,1,13)]:
+		_box(canvas,_court_plot(area,segment,front),0,height,wall,slate)
+	_manor_hall(canvas,_court_plot(area,Rect2i(4,1,7,4),front),slate,48.0 if tier==1 else 82.0,tier>1)
+	_manor_hall(canvas,_court_plot(area,Rect2i(1,5,3,5),front),slate,35.0 if tier==1 else 55.0,tier==3)
+	_manor_hall(canvas,_court_plot(area,Rect2i(11,2,3,4),front),slate,35.0,false)
+	for section: Rect2i in [Rect2i(0,14,6,1),Rect2i(9,14,6,1)]:
+		_box(canvas,_court_plot(area,section,front),0,height,wall,slate)
+	_box(canvas,_court_plot(area,Rect2i(6,13,1,2),front),0,46,wall,slate)
+	_box(canvas,_court_plot(area,Rect2i(8,13,1,2),front),0,46,wall,slate)
+	_roof(canvas,_court_plot(area,Rect2i(6,13,3,2),front),51,slate,21)
+	if fortified:
+		for local: Vector2i in [Vector2i(0,0),Vector2i(13,0),Vector2i(0,13),Vector2i(13,13)]:
+			var tower: Rect2i = _court_plot(area,Rect2i(local,Vector2i(2,2)),front)
+			_box(canvas,tower,0,112,wall,Color("#c3b291"))
+			for offset: Vector2i in [Vector2i.ZERO,Vector2i.ONE,Vector2i.RIGHT,Vector2i.DOWN]:
+				_box(canvas,Rect2i(tower.position+offset,Vector2i.ONE),112,12,wall,Color("#c3b291"))
+			Art._flag(canvas,Grid.cell_to_world(tower.get_center())-Vector2(0,125),Color("#b76e47"))
+		for index: int in range(1,14,2):
+			for local: Vector2i in [Vector2i(0,index),Vector2i(14,index),Vector2i(index,0)]:
+				_box(canvas,_court_plot(area,Rect2i(local,Vector2i.ONE),front),height,13,wall,Color("#c3b291"))
+
+
+# 宅院立面：灰瓦下补门窗、栏杆与台阶，富户层级主要由院内格局区分。
+static func _manor_hall(canvas: Control, area: Rect2i, roof: Color, height: float, double_roof: bool) -> void:
+	_hall(canvas,area,roof,height,double_roof)
+	_hostelry_front(canvas,area,height,false)
 
 
 # 府邸朝向模块：院墙、门楼和院内建筑共用同一次四向变换。

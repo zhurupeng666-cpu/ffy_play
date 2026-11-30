@@ -336,6 +336,11 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 	var manors: Dictionary = {}
 	var field_owners: Dictionary = {}
 	var planned_shops: Dictionary = {}
+	for item: Dictionary in world.building_permits:
+		if item["kind"]=="b_manor":
+			manors[item["owner"]]=true
+		elif item["kind"] in SHOPS:
+			planned_shops[item["owner"]]=true
 	for record: Dictionary in world.buildings:
 		if record["def_id"]=="b_manor":
 			manors[state["property"].get(record["id"],-1)]=true
@@ -349,6 +354,8 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 			"b_road":
 				ways.append_array(Placement.footprint_cells(cell, Catalog.footprint(record)))
 			"b_farm": field_owners[state["property"].get(record["id"], -1)] = true
+	if world.capital_layout:
+		ways.assign(Streets.network(world.buildings,true).keys())
 	if ways.is_empty():
 		return
 	var families: Array = state["families"]
@@ -363,9 +370,12 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 			continue
 		var kind: String = ""
 		var price: int = 95
-		if not markets.is_empty() and not planned_shops.has(owner) and planned_shops.size() < markets.size() * 4:
+		var grade: int = world.Permits.manor_level(world,owner) if world.capital_layout else 0
+		if grade>0 and not manors.has(owner) and family["cash"]>=225:
+			kind="b_manor"
+		elif not markets.is_empty() and not planned_shops.has(owner) and planned_shops.size() < markets.size() * 4:
 			kind = SHOPS[_roll(state["seed"], day, owner + planned_shops.size(), 17, SHOPS.size())]
-		elif not manors.has(owner) and family["cash"] >= 225 and worth(world, owner) >= MANOR_WEALTH:
+		elif not world.capital_layout and not manors.has(owner) and family["cash"] >= 225 and worth(world, owner) >= MANOR_WEALTH:
 			kind = "b_manor"
 			price = 160
 		elif not world.capital_layout and family["land"] >= 6 and not field_owners.has(owner) and field_owners.size() * 5 < ways.size():
@@ -378,10 +388,11 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 		var slot: Vector2i = _shop_site(ways, markets, definition, blocked, world.capital_layout)
 		if slot != Grid.INVALID:
 			if world.capital_layout:
-				var wood: int = 28 if kind=="b_manor" else (4 if kind=="b_farm" else 12)
-				var stone: int = 16 if kind=="b_manor" else (0 if kind=="b_farm" else 6)
-				if family["cash"] < price+Works.price(wood,stone) or not Works.buy(world,family,wood,stone):
-					continue
+				var level: int = grade if kind=="b_manor" else 1
+				var cost: Vector3i = world.Permits.costs(kind,level)
+				if family["cash"]>=cost.z+Works.price(cost.x,cost.y) and world.Permits.submit(world,kind,slot,bool(definition.get_meta("large",false)),owner,level):
+					return
+				continue
 			family["cash"] -= price
 			family["income"] -= price
 			var work: int = (26 if kind=="b_manor" else 18) if world.capital_layout else 0
@@ -391,14 +402,17 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 				if front >= 0:
 					world.buildings.back()["front"] = front
 			state["property"][id] = owner
-			if world.capital_layout:
-				world.post_report("民生","居民开工",world.household_name(owner)+"开始营建"+TITLES[kind]+"。")
 			return
 
 
 # 府邸缓冲：新宅院和其他府邸之间保留六格通道和街坊用地。
 static func _estate_buffer(world: RefCounted, occupied: Dictionary) -> Dictionary:
 	var result: Dictionary = occupied.duplicate()
+	for item: Dictionary in world.building_permits:
+		if item["kind"]=="b_manor":
+			var start := Vector2i(item["cell"][0],item["cell"][1])-Vector2i(6,6)
+			for cell: Vector2i in Placement.footprint_cells(start,Catalog.LARGE_SIZES["b_manor"]+Vector2i(12,12)):
+				result[cell]="estate-spacing"
 	for record: Dictionary in world.buildings:
 		if record["def_id"]=="b_manor":
 			var point := Vector2i(record["cell"][0],record["cell"][1])-Vector2i(6,6)
@@ -423,6 +437,8 @@ static func _shop_site(ways: Array[Vector2i], markets: Array[Vector2i], definiti
 				-int(definition.footprint.y) if direction.y < 0 else direction.y)
 			var centered := Vector2i(floori((definition.footprint.x - 1) * 0.5) if direction.y != 0 else 0, floori((definition.footprint.y - 1) * 0.5) if direction.x != 0 else 0)
 			var candidate: Vector2i = road + shift - centered
+			if cleared_city and definition.id=="b_manor" and not Streets.Capital.OUTER.encloses(Rect2i(candidate,definition.footprint)):
+				continue
 			if Placement.check_building(candidate, definition, occupied, cleared_city)["ok"]:
 				return candidate
 	return Grid.INVALID

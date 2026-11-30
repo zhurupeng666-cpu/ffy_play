@@ -721,6 +721,10 @@ func _refresh_works() -> void:
 	if road_labels!=town_map.road_labels:
 		town_map.road_labels=road_labels
 		town_map.queue_redraw()
+	var permits: Dictionary = State.Permits.reserved(world.building_permits)
+	if town_map.permit_cells!=permits:
+		town_map.permit_cells=permits
+		town_map._update_preview()
 	_refresh_tender_notice()
 
 
@@ -960,10 +964,10 @@ func _build_memorial_window() -> void:
 
 # 打开奏章：优先定位有待批的队列，否则打开最近奏报。
 func _open_memorial_window() -> void:
-	if not tender_unread.is_empty() and world.chancery["claims"].is_empty():
+	if not tender_unread.is_empty() and world.chancery["claims"].is_empty() and world.building_permits.is_empty():
 		_open_engineering_notices()
 		return
-	memorial_filter.select(0 if not world.chancery["claims"].is_empty() else 1)
+	memorial_filter.select(0 if (not world.chancery["claims"].is_empty() or not world.building_permits.is_empty()) else 1)
 	_populate_memorial()
 	memorial_window.popup_centered(Vector2i(780,470))
 
@@ -972,11 +976,11 @@ func _open_memorial_window() -> void:
 func _refresh_memorial() -> void:
 	if court_button==null:
 		return
-	var count: int = world.chancery["claims"].size()
+	var count: int = world.chancery["claims"].size()+world.building_permits.size()
 	court_button.text="奏章 · %d待批" % count if count>0 else ("奏章 · 工程" if not tender_unread.is_empty() else "奏章")
 	if not memorial_window.visible:
 		return
-	var signature: int = hash(world.chancery["claims"])+hash(world.chancery["items"])
+	var signature: int = hash(world.chancery["claims"])+hash(world.chancery["items"])+hash(world.building_permits)
 	if signature!=memorial_signature:
 		memorial_signature=signature
 		_populate_memorial()
@@ -984,7 +988,7 @@ func _refresh_memorial() -> void:
 
 # 列表构造：分类可筛选军务、民生及臣属处理过的事务。
 func _populate_memorial() -> void:
-	var items: Array = world.chancery["claims"] if memorial_filter.selected==0 else world.chancery["items"]
+	var items: Array = world.chancery["claims"]+world.building_permits if memorial_filter.selected==0 else world.chancery["items"]
 	var previous: Variant = null
 	var selected: PackedInt32Array = memorial_list.get_selected_items()
 	if not selected.is_empty():
@@ -995,7 +999,7 @@ func _populate_memorial() -> void:
 		var item: Dictionary = items[i]
 		if memorial_filter.selected>=2 and item["group"]!=memorial_filter.get_item_text(memorial_filter.selected):
 			continue
-		var label: String = world.household_name(item["owner"])+"呈请垦荒" if memorial_filter.selected==0 else item["title"]
+		var label: String = _permit_title(item) if item.has("kind") else (world.household_name(item["owner"])+"呈请垦荒" if memorial_filter.selected==0 else item["title"])
 		var row: int = memorial_list.add_item("第%d日 · %s" % [item["day"],label])
 		memorial_list.set_item_metadata(row,item)
 		if item==previous:
@@ -1008,12 +1012,31 @@ func _populate_memorial() -> void:
 		_read_memorial(choice)
 
 
+# 建造奏章标题：标出呈报者、宅院名称和原始位置。
+func _permit_title(item: Dictionary) -> String:
+	var who: String = world.household_name(item["owner"]) if item["owner"]>=0 else ("街坊" if item["owner"]==-2 else "城建")
+	return who+"请建"+State.Permits.title(item["kind"],item["level"])
+
+
 # 奏章正文：申请列出请垦亩数、拟种作物和费用承担方，已办列出结果。
 func _read_memorial(index: int) -> void:
 	var item: Dictionary = memorial_list.get_item_metadata(index)
 	var pending: bool = memorial_filter.selected==0
 	memorial_actions.visible=pending
-	if pending:
+	memorial_actions.get_child(0).text="准予建造" if item.has("kind") else "准予开垦"
+	if pending and item.has("kind"):
+		var definition: Resource = State.Permits.Catalog.for_construction(item["kind"],item["large"])
+		var fee: String = ""
+		if item["owner"]>=0:
+			var cost: Vector3i = State.Permits.costs(item["kind"],item["level"])
+			fee="农户或商户自筹 %d 金，向皇家购买 %d 木材和 %d 石材。" % [cost.z,cost.x,cost.y]
+		elif item["kind"]=="b_road":
+			fee="批准后发布道路招标，预留 %d 金预算。" % Works.ROAD_BUDGET
+		elif item["owner"]==-1:
+			var stock: Dictionary = definition.cost
+			fee="批准后支出 %d 金、%d 木材、%d 石材。" % [stock.get("gold",0),stock.get("wood",0),stock.get("stone",0)]
+		memorial_detail.text="[b]%s[/b]\n第%d日呈报\n位置 (%d,%d) · %d×%d 格\n\n%s" % [_permit_title(item),item["day"],item["cell"][0],item["cell"][1],definition.footprint.x,definition.footprint.y,fee]
+	elif pending:
 		memorial_detail.text="[b]%s呈请开垦[/b]\n第%d日呈报\n\n申请开垦 %d 亩，拟种%s。\n准许后由该户承担 40 金，其中 8 金用于向皇家采购 4 份木材。随后在城外农区登记新田。" % [world.household_name(item["owner"]),item["day"],item["acres"],State.Book.CROPS[item["crop"]]]
 	else:
 		memorial_detail.text="[b]%s[/b]\n第%d日 · %s\n\n%s" % [item["title"],item["day"],item["group"],item["detail"]]
@@ -1024,7 +1047,9 @@ func _rule_memorial(approve: bool) -> void:
 	var selected: PackedInt32Array = memorial_list.get_selected_items()
 	if selected.is_empty() or memorial_filter.selected!=0:
 		return
-	var result: String = State.Rural.rule(world,memorial_list.get_item_metadata(selected[0]),approve)
+	var item: Dictionary = memorial_list.get_item_metadata(selected[0])
+	var reply: Dictionary = State.Permits.rule(world,item,approve) if item.has("kind") else {"reason":State.Rural.rule(world,item,approve)}
+	var result: String = reply["reason"]
 	if not result.is_empty():
 		_read_memorial(selected[0])
 		memorial_detail.append_text("\n\n[color=#ffd59a]"+result+"[/color]")
@@ -1033,13 +1058,14 @@ func _rule_memorial(approve: bool) -> void:
 	_refresh()
 	_populate_memorial()
 	if approve:
-		memorial_window.hide()
-		if region_overview.visible:
-			_show_region_view(false)
-		var id: String = world.buildings.back()["id"]
-		town_map._focus_building(id)
-		_inspect_building(id,true)
-		status_label.text="已批准，农户正在此处开始垦田"
+		var id: String = reply.get("id","") if item.has("kind") else world.buildings.back()["id"]
+		if not id.is_empty():
+			memorial_window.hide()
+			if region_overview.visible:
+				_show_region_view(false)
+			town_map._focus_building(id)
+			_inspect_building(id,true)
+		status_label.text="已批准，奏章已记录结果"
 
 
 # 居民册界面：左侧检索住户，右侧阅读地址、成员、征收和产业。
@@ -1691,10 +1717,13 @@ func _on_placement_clicked(_result: Dictionary) -> void:
 	if town_map.active_definition == null:
 		return
 	var definition: Resource = town_map.active_definition
-	if world.capital_layout and definition.get("id") == "b_road":
-		var order: Dictionary = Works.publish(world,town_map.hovered)
-		status_label.text = "已发布道路招标，预留%d金币" % Works.ROAD_BUDGET if order["ok"] else order["reason"]
-		_refresh_works()
+	if world.capital_layout:
+		var kind: String = definition.id
+		var placed: bool = State.Permits.submit(world,kind,town_map.hovered,bool(definition.get_meta("large",false)))
+		if placed and kind not in ["b_road","b_wall"]:
+			town_map.cancel_preview()
+		status_label.text="建造申请已送入奏章，批准后开工" if placed else "申请未提交：请检查用地或待批数量"
+		_refresh()
 		town_map._update_preview()
 		return
 	var result: Dictionary = Construction.execute(world, definition.get("id"), town_map.hovered, pending_build_command, bool(definition.get_meta("large", false)))

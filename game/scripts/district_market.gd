@@ -18,6 +18,9 @@ static func settle(world: RefCounted) -> void:
 	var ways: Dictionary = Streets.network(world.buildings)
 	var houses: Array[Dictionary] = []
 	var markets: Array[Vector2i] = []
+	for permit: Dictionary in world.building_permits:
+		if permit["kind"]==Catalog.MARKET.id:
+			markets.append(Vector2i(permit["cell"][0],permit["cell"][1]))
 	for building: Dictionary in world.buildings:
 		var kind: String = building["def_id"]
 		var point := Vector2i(building["cell"][0], building["cell"][1])
@@ -46,7 +49,10 @@ static func settle(world: RefCounted) -> void:
 				score = reached
 				break
 	if score >= HOUSE_THRESHOLD:
-		found(world,best,Catalog.MARKET,16 if world.capital_layout else 0)
+		if world.capital_layout:
+			world.Permits.submit(world,Catalog.MARKET.id,best,false,-2)
+		else:
+			found(world,best,Catalog.MARKET)
 
 
 # 住宅接入模块：同一栋房在同一条路或多条路有入口时只会被统计一次。

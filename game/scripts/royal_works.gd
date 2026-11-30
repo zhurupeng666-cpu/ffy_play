@@ -290,6 +290,9 @@ static func _build_home(world: RefCounted,day: int) -> void:
 		return
 	var families: Array = world.household_economy["families"]
 	var owners: Array = world.royal_works["homes"].values()
+	for item: Dictionary in world.building_permits:
+		if item["kind"]=="b_house" and item["owner"]>=0:
+			return
 	for record: Dictionary in world.buildings:
 		if record["state"]=="constructing" and world.royal_works["homes"].has(record["id"]):
 			return
@@ -315,15 +318,9 @@ static func _build_home(world: RefCounted,day: int) -> void:
 			if not Capital.OUTER.encloses(Rect2i(cell,Vector2i(2,2))) or not Place.check_building(cell,Catalog.HOUSE,blocked,true)["ok"]:
 				continue
 			var front: int = Streets.direction(cell,Vector2i(2,2),ways)
-			if front < 0 or not buy(world,families[chosen],12,6):
-				continue
-			families[chosen]["cash"] -= 2
-			families[chosen]["income"] -= 2
-			var id: String = Market.found(world,cell,Catalog.HOUSE,14)
-			world.buildings.back()["front"] = front
-			world.royal_works["homes"][id] = chosen
-			world.post_report("民生","居民住宅开工","%s在 (%d,%d) 开始自建住宅。" % [world.household_name(chosen),cell.x,cell.y])
-			return
+			if front>=0 and world.Permits.submit(world,"b_house",cell,false,chosen):
+				return
+
 
 
 # 估值模块：重置价加二十天的近期平均净利，最近七次结算用于平滑波动。

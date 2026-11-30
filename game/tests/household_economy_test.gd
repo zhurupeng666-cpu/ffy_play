@@ -79,6 +79,7 @@ func _run() -> void:
 	_check_investment()
 	_check_player_view()
 	_check_royal_works()
+	_check_manor_permits()
 	_check_legacy_road_acceptance()
 	_check_rural_migration()
 	_check_reclamation()
@@ -197,7 +198,10 @@ func _check_royal_works() -> void:
 	world.resources["stone"]=reserved_stone
 	_check(world.royal_works["roads"].is_empty() and world.royal_works["paid"]>=30,"发包工程未交工付款")
 	_check(world.royal_works["wood"]>=3 and world.royal_works["stone"]>=6 and world.royal_works["sales"]>0,"没有向皇家收取材料费")
-	_check(not world.royal_works["homes"].is_empty(),"人口住房压力未触发居民自建")
+	var housing: Array = world.building_permits.filter(func(item:Dictionary)->bool: return item["kind"]=="b_house")
+	_check(not housing.is_empty() and world.royal_works["homes"].is_empty(),"住房压力未呈报住宅或跳过审批")
+	if not housing.is_empty():
+		_check(State.Permits.rule(world,housing[0],true)["reason"]=="" and not world.royal_works["homes"].is_empty(),"批准后未创建设有产权的自建房工地")
 	var reports: Array = world.chancery["items"]
 	_check(reports.any(func(row:Dictionary)->bool: return row["title"]=="道路工程中标") and reports.any(func(row:Dictionary)->bool: return row["title"]=="道路完工验收"),"工程中标或验收未归档")
 	_check(State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot()))) != null,"施工、住宅产权或股权未恢复")
@@ -341,3 +345,37 @@ func _check_legacy_road_acceptance() -> void:
 	_check(legacy.royal_works["roads"].is_empty() and legacy.royal_works["paid"]==paid+contract["bid"] and archive[0]["finished"]==legacy.current_day(),"补料后未在同日验收")
 	Clock.new(legacy).advance(1)
 	_check(legacy.royal_works["paid"]==paid+contract["bid"],"验收后重复结款")
+
+# 营造审批：验证分级、未批不支出、驳回释放位置及批准后保留等级。
+func _check_manor_permits() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	Economy.activate(world,71342)
+	var family: Dictionary = world.household_economy["families"][0]
+	family["land"]=0
+	for sample: Vector2i in [Vector2i(450,1),Vector2i(850,2),Vector2i(1750,3)]:
+		family["cash"]=sample.x
+		_check(State.Permits.manor_level(world,0)==sample.y,"宅院资产等级错误")
+	world.household_economy["civil"]=0
+	family["cash"]=625
+	_check(State.Permits.manor_level(world,0)==2,"文职未影响准入等级")
+	world.household_economy["civil"]=-1
+	family["cash"]=1750
+	world.resources["stone"]=150
+	var ways: Dictionary = State.DistrictMarket.Streets.network(world.buildings,true)
+	var definition: Resource = Catalog.for_construction("b_manor",true)
+	var paths: Array[Vector2i] = []
+	paths.assign(ways.keys())
+	var at: Vector2i = Economy._shop_site(paths,[],definition,world.occupied_cells(),true)
+	var before: Dictionary = world.resources.duplicate()
+	_check(State.Permits.submit(world,"b_manor",at,true,0,3),"宅院申请未提交")
+	if world.building_permits.is_empty():
+		return
+	var item: Dictionary = world.building_permits[0]
+	_check(world.buildings.size()==1 and world.resources==before and family["cash"]==1750,"待批申请发生开工或扣费")
+	var copied: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
+	_check(copied!=null and copied.building_permits==world.building_permits,"申请未持久化")
+	_check(State.Permits.rule(world,item,false)["reason"]=="" and not world.occupied_cells().has(at),"驳回后地块仍被占用")
+	_check(State.Permits.submit(world,"b_manor",at,true,0,3),"释放地块后不能重新申请")
+	_check(State.Permits.rule(world,world.building_permits[0],true)["reason"]=="","准予建造后没有开工")
+	_check(world.buildings.back()["level"]==3 and world.buildings.back()["state"]=="constructing","开工丢失宅院等级")
