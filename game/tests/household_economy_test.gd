@@ -142,6 +142,13 @@ func _check_player_view() -> void:
 	root.add_child(main)
 	_check(main.household_list.item_count == 12 and main.household_list.get_item_text(0).contains("亩") and main.household_detail.text.contains("文才"), "默认界面未打开新版户籍")
 	_check(main.build_toolbar.get_child(1).get_popup().item_count == 1 and main.build_toolbar.get_child(3).get_popup().item_count == 4, "新版仍展示官营农渔或缺少市政建造")
+	_check(not main.build_palette.visible and not main.management_drawer.visible and not main.resource_summary.visible and main.map_tools.visible,"地图式主界面默认展开了多余面板")
+	main.build_entry.pressed.emit()
+	_check(main.build_palette.visible,"建造入口无法展开分类")
+	main.region_toggle.pressed.emit()
+	_check(main.region_overview.visible and not main.build_palette.visible and not main.map_tools.visible,"进区域图未收起地图工具")
+	main.region_toggle.pressed.emit()
+	_check(main.town_view.visible and main.map_tools.visible,"返回城镇未恢复地图工具")
 	main.world.paused = false
 	main.clock.advance(State.DAY_TICKS)
 	main.world.paused = true

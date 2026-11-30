@@ -129,6 +129,10 @@ var management_scroll: ScrollContainer
 var management_drawer: PanelContainer
 var management_tabs: TabContainer
 var build_toolbar: HBoxContainer
+var map_shell: Control
+var map_tools: HBoxContainer
+var build_entry: Button
+var build_palette: PanelContainer
 var cancel_build_button: Button
 var save_stamp: Label
 var inspection_card: PanelContainer
@@ -305,7 +309,9 @@ func _build_ui() -> void:
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.add_theme_stylebox_override("panel", HudTheme.surface("#181e19", "#181e19", 10))
 	var layout := VBoxContainer.new()
-	layout.add_theme_constant_override("separation", 8)
+	layout.add_theme_constant_override("separation",8 if legacy_economy_fixture else 0)
+	if not legacy_economy_fixture:
+		backdrop.add_theme_stylebox_override("panel",HudTheme.surface("#171915","#171915",0))
 	backdrop.add_child(layout)
 	_build_header(layout)
 
@@ -315,7 +321,10 @@ func _build_ui() -> void:
 	layout.add_child(columns)
 	_build_map(columns)
 	_build_management_drawer(columns)
-	_build_command_bar(layout)
+	if legacy_economy_fixture:
+		_build_command_bar(layout)
+	else:
+		_build_map_hud()
 	_build_save_picker()
 	if not legacy_economy_fixture:
 		_build_resident_window()
@@ -344,13 +353,22 @@ func _build_header(layout: VBoxContainer) -> void:
 	var navigation := HBoxContainer.new()
 	navigation.add_theme_constant_override("separation", 6)
 	strips.add_child(navigation)
-	region_toggle = _button(navigation, "区域地图", _toggle_region_view)
-	for entry: Array in [["population","人口","people"],["hud_workforce","劳动力","work"],["hud_idle","可用劳力","idle"],["food","粮食","food"],["gold","金币","gold"],["wood","木材","wood"],["stone","石材","stone"],["date","城镇时间","clock"]]:
+	var entries: Array = [["food","粮食","food"],["gold","金币","gold"],["wood","木材","wood"],["stone","石材","stone"],["population","人口","people"]]
+	if legacy_economy_fixture:
+		region_toggle=_button(navigation,"区域地图",_toggle_region_view)
+		entries.append_array([["hud_workforce","劳动力","work"],["hud_idle","可用劳力","idle"],["date","城镇时间","clock"]])
+		header.add_theme_stylebox_override("panel",HudTheme.surface("#252e27","#495342"))
+	else:
+		header.add_theme_stylebox_override("panel",HudTheme.surface("#302820","#8c7049",4))
+	for entry: Array in entries:
 		_compact_metric(navigation,entry)
-	_button(navigation,"数值 ▾",_toggle_resource_summary).tooltip_text="展开或收起全部资源标签"
+	if legacy_economy_fixture:
+		_button(navigation,"数值 ▾",_toggle_resource_summary).tooltip_text="展开或收起全部资源标签"
 	var divider := Control.new()
 	divider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	navigation.add_child(divider)
+	if not legacy_economy_fixture:
+		_compact_metric(navigation,["date","城镇时间","clock"])
 	pause_button = _button(navigation, "继续", _toggle_pause)
 	pause_button.tooltip_text="空格切换暂停"
 	for multiplier: int in [1, 2, 4]:
@@ -358,13 +376,32 @@ func _build_header(layout: VBoxContainer) -> void:
 		speed_button.tooltip_text = "%d 倍速" % multiplier
 		speed_button.toggle_mode = true
 		speed_buttons[multiplier] = speed_button
-	_button(navigation, "保存", _save)
-	_button(navigation, "读档", _choose_save)
+	if legacy_economy_fixture:
+		_button(navigation,"保存",_save)
+		_button(navigation,"读档",_choose_save)
+	else:
+		_build_system_menu(navigation)
 	progress = ProgressBar.new()
 	progress.max_value = State.DAY_TICKS
 	progress.show_percentage = false
 	progress.custom_minimum_size.y = 3
 	strips.add_child(progress)
+	progress.visible=legacy_economy_fixture
+
+
+# 主菜单：保留存读档、经营数据与军团等低频入口。
+func _build_system_menu(row: HBoxContainer) -> void:
+	var menu := MenuButton.new()
+	menu.text="菜单 ▾"
+	menu.flat=false
+	menu.focus_mode=Control.FOCUS_NONE
+	row.add_child(menu)
+	var options: Array = [["保存进度",_save],["读取进度",_choose_save],["资源与劳力",_toggle_resource_summary],["城镇管理",_open_management.bind(1,true)],
+		["军团",_open_management.bind(2,true)],["账本",_open_management.bind(3,true)],["消息与存档时间",_toggle_notices]]
+	var popup: PopupMenu = menu.get_popup()
+	for i: int in range(options.size()):
+		popup.add_item(options[i][0],i)
+	popup.id_pressed.connect(func(id:int)->void: options[id][1].call())
 
 
 # 紧凑数值：图标和数字单行常驻，标签由提示和展开状态提供。
@@ -391,8 +428,8 @@ func _compact_metric(parent: HBoxContainer, entry: Array) -> void:
 # 展开入口：仅调整界面空间，数值本身始终由同一世界状态驱动。
 func _toggle_resource_summary() -> void:
 	resource_summary.visible=not resource_summary.visible
-	for metric: Label in compact_resources.values():
-		metric.get_parent().visible=not resource_summary.visible
+	for key: String in compact_resources:
+		compact_resources[key].get_parent().visible=not resource_summary.visible or key=="date" and not legacy_economy_fixture
 
 
 # 消息入口：玩家可以恢复操作反馈与存档时间，建造提示仍独立显示。
@@ -406,15 +443,25 @@ func _build_map(columns: HBoxContainer) -> void:
 	map_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_column.custom_minimum_size.x = 320
 	columns.add_child(map_column)
+	if not legacy_economy_fixture:
+		map_shell=Control.new()
+		map_shell.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		map_shell.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		map_shell.custom_minimum_size=Vector2(320,175)
+		map_column.add_child(map_shell)
+	var host: Control = map_column if legacy_economy_fixture else map_shell
 	town_view = VBoxContainer.new()
 	town_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_column.add_child(town_view)
+	host.add_child(town_view)
 	region_overview = RegionOverview.new()
 	region_overview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	region_overview.hide()
 	region_overview.town_requested.connect(_enter_home_region)
 	region_overview.site_requested.connect(_view_region_site)
-	map_column.add_child(region_overview)
+	host.add_child(region_overview)
+	if not legacy_economy_fixture:
+		town_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		region_overview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	town_map = TownMap.new()
 	town_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	town_map.custom_minimum_size = Vector2(320, 175)
@@ -429,6 +476,20 @@ func _build_map(columns: HBoxContainer) -> void:
 		tender_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		tender_notice.position=Vector2(12,12)
 		tender_notice.hide()
+	if legacy_economy_fixture:
+		_build_legacy_map_actions()
+	map_info=Label.new() if map_info==null else map_info
+	town_map.hovered_changed.connect(_on_map_cell_changed)
+	town_map.building_selected.connect(_on_town_selected)
+	town_map.court_clicked.connect(_court_action)
+	town_map.view_changed.connect(_refresh_map_info)
+	town_map.placement_changed.connect(_on_placement_changed)
+	town_map.placement_clicked.connect(_on_placement_clicked)
+	town_map.placement_cancelled.connect(_on_placement_cancelled)
+
+
+# 旧版验收界面：保留原有布局给历史的兼容性测试和导出探针。
+func _build_legacy_map_actions() -> void:
 	var map_actions := HBoxContainer.new()
 	map_actions.add_theme_constant_override("separation", 6)
 	town_view.add_child(map_actions)
@@ -454,15 +515,6 @@ func _build_map(columns: HBoxContainer) -> void:
 	map_actions.add_child(map_space)
 	map_actions.add_child(map_icon)
 	map_actions.add_child(map_info)
-	town_map.hovered_changed.connect(_on_map_cell_changed)
-	town_map.building_selected.connect(_on_town_selected)
-	town_map.court_clicked.connect(_court_action)
-	town_map.view_changed.connect(_refresh_map_info)
-	town_map.placement_changed.connect(_on_placement_changed)
-	town_map.placement_clicked.connect(_on_placement_clicked)
-	town_map.placement_cancelled.connect(_on_placement_cancelled)
-
-
 # 导览模块：外城、皇城、普通集市、府邸与四座城门均可一键定位。
 func _build_city_navigation(row: HBoxContainer) -> void:
 	city_navigation = MenuButton.new()
@@ -470,7 +522,11 @@ func _build_city_navigation(row: HBoxContainer) -> void:
 	city_navigation.flat = false
 	city_navigation.focus_mode = Control.FOCUS_NONE
 	row.add_child(city_navigation)
-	var popup: PopupMenu = city_navigation.get_popup()
+	_populate_city_nav(city_navigation.get_popup())
+
+
+# 城镇导航条目：地图控制菜单和历史界面共用同一组目的地。
+func _populate_city_nav(popup: PopupMenu) -> void:
 	for title: String in ["外城 · 300×300", "皇城全景", "太和殿", "御花园", "居民集市", "府邸", "北城门", "南城门", "西城门", "东城门", "城外民田", "城外牧场", "城外军营"]:
 		popup.add_item(title)
 	popup.id_pressed.connect(_visit_city)
@@ -524,7 +580,11 @@ func _build_palace_menu(row: HBoxContainer) -> void:
 	palace_menu.flat = false
 	palace_menu.focus_mode = Control.FOCUS_NONE
 	row.add_child(palace_menu)
-	var menu: PopupMenu = palace_menu.get_popup()
+	_populate_palace_menu(palace_menu.get_popup())
+
+
+# 皇宫操作条目：只在查看时展开布置选项。
+func _populate_palace_menu(menu: PopupMenu) -> void:
 	menu.add_item("查看殿内／恢复屋顶",0)
 	for i: int in range(Courts.NAMES.size()):
 		menu.add_item("布置" + Courts.NAMES[i],i+1)
@@ -888,6 +948,118 @@ func _open_management(index: int, toggle: bool = false) -> void:
 	management_tabs.current_tab = index
 	_resize_management(index)
 	management_drawer.show()
+
+
+# 地图式主界面：四个入口置于左下，地图工具置于右下，两组悬浮在地图上。
+func _build_map_hud() -> void:
+	var stack := VBoxContainer.new()
+	_anchor_map_overlay(stack,false)
+	var base := PanelContainer.new()
+	base.add_theme_stylebox_override("panel",HudTheme.surface("#302820","#8c7049",4))
+	stack.add_child(base)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation",5)
+	base.add_child(actions)
+	build_entry=_button(actions,"建造",_toggle_build_palette)
+	build_entry.icon=HudIcons.texture("house")
+	court_button=_button(actions,"奏章",_open_memorial_window)
+	court_button.icon=HudIcons.texture("book")
+	_button(actions,"居民册",_open_resident_register).icon=HudIcons.texture("people")
+	region_toggle=_button(actions,"区域",_toggle_region_view)
+	region_toggle.icon=HudIcons.texture("map")
+	for button: Button in actions.get_children():
+		button.add_theme_stylebox_override("normal",HudTheme.surface("#382e24","#775d40",8))
+		button.add_theme_stylebox_override("hover",HudTheme.surface("#4e402d","#bea06a",8))
+		button.add_theme_stylebox_override("pressed",HudTheme.surface("#57452d","#a98b5b",8))
+	build_palette=PanelContainer.new()
+	stack.add_child(build_palette)
+	stack.move_child(build_palette,0)
+	build_toolbar=HBoxContainer.new()
+	build_palette.add_child(build_toolbar)
+	_build_category("仓储","house",["b_granary"])
+	_build_category("畜牧","ranch",["b_ranch"])
+	_build_category("采集工坊","wood",["b_lumber","b_quarry","b_smithy"])
+	_build_category("道路城防","shield",["b_barracks","b_road","b_wall","b_gate"])
+	build_palette.hide()
+	var contextual := HBoxContainer.new()
+	stack.add_child(contextual)
+	stack.move_child(contextual,0)
+	placement_label=Label.new()
+	placement_label.custom_minimum_size.x=244
+	placement_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	contextual.add_child(placement_label)
+	placement_label.hide()
+	cancel_build_button=_button(contextual,"取消建造",_cancel_preview)
+	cancel_build_button.hide()
+	notice_strip=HBoxContainer.new()
+	stack.add_child(notice_strip)
+	stack.move_child(notice_strip,0)
+	status_label=Label.new()
+	status_label.custom_minimum_size.x=285
+	status_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	notice_strip.add_child(status_label)
+	save_stamp=Label.new()
+	notice_strip.add_child(save_stamp)
+	notice_strip.hide()
+	_build_compact_map_tools()
+
+
+# 锚点模块：浮层控件向地图内侧展开，只拦截真正可点击的区域。
+func _anchor_map_overlay(overlay: Control, right: bool) -> void:
+	map_shell.add_child(overlay)
+	overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT if right else Control.PRESET_BOTTOM_LEFT)
+	overlay.grow_horizontal=Control.GROW_DIRECTION_BEGIN if right else Control.GROW_DIRECTION_END
+	overlay.grow_vertical=Control.GROW_DIRECTION_BEGIN
+	overlay.offset_left=-10 if right else 10
+	overlay.offset_right=overlay.offset_left
+	overlay.offset_top=-10
+	overlay.offset_bottom=-10
+
+
+# 地图菜单：缩放保持一键，导览、资源导航及皇宫布置进入分组菜单。
+func _build_compact_map_tools() -> void:
+	map_tools=HBoxContainer.new()
+	_anchor_map_overlay(map_tools,true)
+	_button(map_tools,"−",_zoom_from_hud.bind(1.0/1.25)).tooltip_text="缩小地图"
+	_button(map_tools,"+",_zoom_from_hud.bind(1.25)).tooltip_text="放大地图"
+	var menu := MenuButton.new()
+	menu.text="地图 ▾"
+	menu.flat=false
+	menu.focus_mode=Control.FOCUS_NONE
+	menu.icon=HudIcons.texture("map")
+	map_tools.add_child(menu)
+	var popup: PopupMenu = menu.get_popup()
+	var routes: Array = [["回城镇",town_map.reset_view],["已知全图",town_map.show_entire_map],
+		["林场",town_map.visit_work_area.bind(Vector2i(50,46),"forest")],["石矿",town_map.visit_work_area.bind(Vector2i(106,39),"stone")],
+		["河港",town_map.visit_site.bind(Vector2i(22,90))]]
+	for i: int in range(routes.size()):
+		popup.add_item(routes[i][0],i)
+	popup.id_pressed.connect(func(id:int)->void:
+		if id>=0 and id<routes.size():
+			routes[id][1].call())
+	var city := PopupMenu.new()
+	city.name="City"
+	popup.add_child(city)
+	_populate_city_nav(city)
+	popup.add_submenu_item("城镇导览",str(city.name),100)
+	var palace := PopupMenu.new()
+	palace.name="Palace"
+	popup.add_child(palace)
+	_populate_palace_menu(palace)
+	popup.add_submenu_item("皇宫布置",str(palace.name),101)
+	map_info.mouse_filter=Control.MOUSE_FILTER_PASS
+	map_tools.add_child(map_info)
+
+
+# 建造入口：展开分类时不缩小地图，选定建筑后只显示摆放提示。
+func _toggle_build_palette() -> void:
+	build_palette.visible=not build_palette.visible
+
+
+# 镜头入口：以视图中心缩放，滚轮与键盘操作继续可用。
+func _zoom_from_hud(factor: float) -> void:
+	town_map._apply_zoom(town_map.size*0.5,factor)
 
 
 # 底栏模块：建造按用途归类，管理入口与游戏反馈放在固定位置。
@@ -1302,6 +1474,8 @@ func _build_category(title: String, icon_id: String, ids: Array[String]) -> void
 func _build_menu_selected(index: int, ids: Array[String]) -> void:
 	var id: String = ids[index]
 	management_drawer.hide()
+	if build_palette!=null:
+		build_palette.hide()
 	if Construction.Catalog.LARGE_SIZES.has(id) and (id != "b_road" or not legacy_economy_fixture):
 		_start_large_preview(id)
 	else:
@@ -1371,8 +1545,14 @@ func _show_region_view(show_overview: bool) -> void:
 		region_overview.sync(world)
 	region_overview.visible = show_overview
 	town_view.visible = not show_overview
-	build_toolbar.visible = not show_overview
-	region_toggle.text = "返回城镇" if show_overview else "区域地图"
+	if legacy_economy_fixture:
+		build_toolbar.visible=not show_overview
+	else:
+		if show_overview:
+			build_palette.hide()
+		build_entry.disabled=show_overview
+		map_tools.visible=not show_overview
+	region_toggle.text="返回城镇" if show_overview else ("区域地图" if legacy_economy_fixture else "区域")
 
 
 # 首府入口：从区域图选择进入边境镇时，镜头落回主城。
@@ -1441,7 +1621,7 @@ func _refresh() -> void:
 	progress.value = (world.tick % State.DAY_TICKS) + world.subsecond
 	_refresh_storage()
 	_refresh_ledger()
-	pause_button.text = "继续" if world.paused else "暂停"
+	pause_button.text=("继续" if world.paused else "暂停") if legacy_economy_fixture else ("▶" if world.paused else "Ⅱ")
 	town_map.sync_resources(world.resources)
 	var ready_count: int = 0
 	var queued_count: int = 0
@@ -1751,10 +1931,13 @@ func _on_placement_changed(result: Dictionary) -> void:
 		return
 	placement_label.visible = bool(result.get("active", false))
 	cancel_build_button.visible = placement_label.visible
-	if not result.get("active", false):
-		placement_label.text = "已退出建造模式，可普通选格"
+	if not result.get("active",false):
+		placement_label.text="已退出建造模式，可普通选格"
+	elif world.capital_layout and result.get("ok",false):
+		placement_label.text=str(town_map.active_definition.get("display_name"))+" · 左键选址送交奏章"
 	else:
-		placement_label.text = str(town_map.active_definition.get("display_name")) + "：" + str(result.get("reason", ""))
+		placement_label.text=str(town_map.active_definition.get("display_name"))+"："+str(result.get("reason",""))
+	placement_label.tooltip_text=placement_label.text
 
 
 # 确认建造模块：校验并提交一次建造，道路和城墙保留预览供连续铺设。
@@ -1797,10 +1980,12 @@ func _on_placement_cancelled() -> void:
 # 视图同步模块：建造或读档后，从权威数据重建建筑占用与费用提示。
 func _sync_building_view() -> void:
 	town_map.sync_palace(world.palace_decor)
-	palace_menu.visible = world.capital_layout
+	if palace_menu!=null:
+		palace_menu.visible=world.capital_layout
 	town_map.sync_capital(world.capital_layout, world.population)
 	town_map.sync_hour(_hour())
-	city_navigation.visible = world.capital_layout
+	if city_navigation!=null:
+		city_navigation.visible=world.capital_layout
 	town_map.sync_property(world.household_economy.get("property", {}), [world.household_economy.get("civil",-1),world.household_economy.get("general",-1)])
 	town_map.sync_buildings(world.buildings)
 	if world.capital_layout:
@@ -1993,6 +2178,8 @@ func _change_estate_builders(delta: int) -> void:
 func _refresh_workforce_tooltips() -> void:
 	var workforce: Label = numbers["hud_workforce"]
 	var idle: Label = numbers["hud_idle"]
+	if not legacy_economy_fixture:
+		compact_resources["population"].get_parent().tooltip_text="人口 %d · 劳动力 %d · 可用 %d" % [world.population,world.workforce_capacity(),world.idle_workers()]
 	workforce.get_parent().get_parent().get_parent().tooltip_text = "人口%d − 被抚养%d = 劳动力%d" % [
 		world.population, world.dependents, world.workforce_capacity(),
 	]
