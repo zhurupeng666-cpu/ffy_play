@@ -78,6 +78,7 @@ func _run() -> void:
 	_check(Legions.dissolve(old, legion["legion_id"])["ok"] and economy["general"] == -1, "解散军团后留下悬空武将")
 	_check_investment()
 	_check_local_market()
+	_check_shop_supplies()
 	_check_player_view()
 	_check_royal_works()
 	_check_road_hiring()
@@ -162,6 +163,32 @@ func _check_local_market() -> void:
 	_check(families[0]["cash"]==50 and families[1]["cash"]==30, "粮食交易金币没有在买卖双方之间守恒")
 
 
+# 进货验收：口粮先成交，商户只买真实余粮，库存成本随使用结转。
+func _check_shop_supplies() -> void:
+	var world: RefCounted = State.new()
+	Economy.activate(world, 91715)
+	world.capital_layout = true
+	var shop: String = Market.found(world,Vector2i(16,12),Catalog.INN)
+	world.household_economy["property"][shop] = 2
+	var families: Array = world.household_economy["families"]
+	for index: int in range(3):
+		families[index]["cash"] = 40
+	var relief: Dictionary = {"relief":0}
+	var jobs: Array[Dictionary] = [{"id":0,"grain":5,"due":0},{"id":1,"grain":0,"due":3},{"id":2,"grain":0,"due":0,"shop_id":shop}]
+	Economy._trade(world,jobs,relief)
+	_check(relief["relief"]==0 and world.market_volume==5 and world.shop_stock.get(shop)=={"grain":2,"cost":2}, "商铺抢占居民口粮或虚增进货")
+	_check(families[0]["cash"]==45 and families[1]["cash"]==37 and families[2]["cash"]==38, "进货金币账未守恒")
+	var snapshot: Dictionary = world.snapshot()
+	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(snapshot)))
+	_check(replay!=null and replay.shop_stock==world.shop_stock, "商铺原料或成本未从存档恢复")
+	snapshot["version"] = 39
+	snapshot.erase("shop_stock")
+	var legacy: RefCounted = State.from_snapshot(snapshot)
+	_check(legacy!=null and legacy.shop_stock.is_empty(), "旧档不能从空库存开始进货")
+	_check(Economy._consume_shop_stock(world,shop,1)==1 and world.shop_stock.get(shop)=={"grain":1,"cost":1}, "营业未按库存扣除原料和成本")
+	_check(Economy._consume_shop_stock(world,shop,1)==1 and world.shop_stock.is_empty(), "耗尽库存未结清进货成本")
+
+
 # 正常界面验收：没有旧测试开关，默认启用户籍并显示新建造分类。
 func _check_player_view() -> void:
 	var main: Control = load("res://scenes/world_prototype.tscn").instantiate()
@@ -182,13 +209,15 @@ func _check_player_view() -> void:
 	main._refresh()
 	var claim: Dictionary = {"owner":0,"day":1,"crop":0,"acres":4}
 	main.world.household_economy["families"][0]["cash"] = 99
-	main.world.chancery["claims"] = [claim]
+	main.world.building_permits.clear()
+	main.world.chancery["claims"] = [claim, {"owner":1,"day":1,"crop":0,"acres":4}]
+	main.world.household_economy["families"][1]["cash"] = 0
 	main._open_memorial_window()
 	main._review_memorial_batch()
 	_check(main.memorial_batch.visible and main.world.chancery["claims"].has(claim), "批复未要求确认或提前消耗申请")
 	main.memorial_batch.hide()
 	main.memorial_batch.confirmed.emit()
-	_check(not main.world.chancery["claims"].has(claim) and main.memorial_detail.text.contains("已批准"), "已确认的批复没有处理垦荒申请")
+	_check(not main.world.chancery["claims"].has(claim) and main.world.chancery["claims"].size()==1 and main.memorial_detail.text.contains("已批准 1 项，1 项仍待处理"), "已确认的批复没有处理垦荒申请")
 	main._save()
 	_check(main.store.load_world() != null, "正常界面的新版存档无法重读")
 	var path: String = main.store_path_override

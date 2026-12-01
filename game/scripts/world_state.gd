@@ -40,6 +40,7 @@ var building_permits: Array[Dictionary] = []
 var pantry: Dictionary = {}
 var market_price: int = 1
 var market_volume: int = 0
+var shop_stock: Dictionary = {}
 var completed_road_shifts: Dictionary = {}
 var royal_works: Dictionary = Works.initial()
 var chancery: Dictionary = Book.initial()
@@ -245,7 +246,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 39
+		data["version"] = 40
+		data["shop_stock"] = shop_stock.duplicate(true)
 		data["local_market"]={"pantry":pantry.duplicate(),"price":market_price,"volume":market_volume}
 		data["completed_road_shifts"] = completed_road_shifts.duplicate()
 		data["building_permits"] = building_permits.duplicate(true)
@@ -265,7 +267,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -392,6 +394,24 @@ static func from_snapshot(data: Variant) -> RefCounted:
 			return null
 	if version >= 27 and not HouseEconomy.restore(state, data.get("household_economy")):
 		return null
+	if version>=40:
+		var shop_data: Variant = data.get("shop_stock")
+		if not shop_data is Dictionary or shop_data.size()>state.buildings.size():
+			return null
+		for record: Dictionary in state.buildings:
+			var id: String = record["id"]
+			if not shop_data.has(id):
+				continue
+			var stock: Variant = shop_data[id]
+			if record["state"]!="ready" or record["def_id"] not in HouseEconomy.SHOPS or not HouseEconomy.owns(state,id):
+				return null
+			if not stock is Dictionary or stock.size()!=2 or not _valid_integer(stock.get("grain"),1,HouseEconomy.SHOP_STOCK_LIMIT):
+				return null
+			if not _valid_integer(stock.get("cost"),0,int(stock["grain"])*3):
+				return null
+			state.shop_stock[id]={"grain":int(stock["grain"]),"cost":int(stock["cost"])}
+		if state.shop_stock.size()!=shop_data.size():
+			return null
 	if version>=39:
 		var market: Variant = data.get("local_market")
 		if not market is Dictionary or market.size()!=3 or not market.get("pantry") is Dictionary or market["pantry"].size()>state.households.size():

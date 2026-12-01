@@ -2793,6 +2793,7 @@ func _refresh_asset() -> void:
 	var stats: String = "暂无完整营业日" if offer["days"]==0 else "上日净利 %+d 金 · 近%d日均 %+0.1f 金" % [offer["latest"],offer["days"],offer["average"]]
 	var ownership: String = "皇家全资 · 原商户受托经营" if held==100 else "皇家持有 %d%% · 商户持有 %d%%" % [held,available]
 	asset_label.text = "商铺市值 %d 金\n%s\n%s" % [offer["value"],stats,ownership]
+	asset_label.text+="\n店内粮料 %d/%d" % [world.shop_stock.get(inspected_building_id,{}).get("grain",0),State.HouseEconomy.SHOP_STOCK_LIMIT]
 	equity_points.get_parent().visible = available>0
 	buyout_button.visible = available>0
 	if available==0:

@@ -19,6 +19,7 @@ const SHOP_RATES: Dictionary = {"low": 14, "standard": 22, "high": 31}
 const OFFICE_WEALTH: int = 240
 const MANOR_WEALTH: int = 350
 const MONEY_CAP: int = 1000000
+const SHOP_STOCK_LIMIT: int = 6
 
 
 # 放款与地契迁移：保持户口、工地进度和位置，解除原官营岗位。
@@ -104,6 +105,11 @@ static func settle(world: RefCounted) -> Dictionary:
 	var public_jobs: Dictionary = Works.Labor.public_slots(world,contracts)
 	var builders: Dictionary = world.private_crews(contracts,public_jobs)["homes"] if world.capital_layout else {}
 	var shops: Dictionary = _by_trade(world)
+	var stock: Dictionary = world.shop_stock
+	if world.capital_layout:
+		for id: String in stock.keys():
+			if not world.household_economy["property"].has(id):
+				stock.erase(id)
 	var fields: Dictionary = Fields.active_fields(world) if world.capital_layout else {}
 	for offset: int in range(families.size()):
 		var index: int = (offset + day) % families.size()
@@ -121,7 +127,10 @@ static func settle(world: RefCounted) -> Dictionary:
 		var family: Dictionary = families[owner]
 		_reinvest(world, state["seed"], day, owner, family, job["workers"], fishing)
 		if shops.has(owner):
-			job["shop"] = mini(job["workers"], 2)
+			var shop_id: String = shops[owner]["id"]
+			job["shop_id"] = shop_id
+			var capacity: int = int(stock.get(shop_id,{}).get("grain",0)) if world.capital_layout else 2
+			job["shop"] = mini(job["workers"], mini(2,capacity))
 		job["fish"] = mini(job["workers"] - job["shop"], int(family["boats"]) * 2)
 		job["farm"] = mini(job["workers"] - job["fish"] - job["shop"], ceili(int(job["land"]) / 5.0))
 		job["workers"] -= int(job["farm"]) + int(job["fish"]) + int(job["shop"])
@@ -151,8 +160,10 @@ static func settle(world: RefCounted) -> Dictionary:
 		result["tax_grain"] += grain_due
 		result["fish_levy"] += fish_due
 		job["grain"] += int(job["catch"]) - grain_due - fish_due
+		var shop: Dictionary = shops.get(index,{})
+		var kind: String = shop.get("def_id","")
 		var gross: int = job["shop"] * (4 + stall_demand + _roll(state["seed"], day, index, 14, 7))
-		var supplies: int = job["shop"] * 3
+		var supplies: int = _consume_shop_stock(world,job.get("shop_id",""),job["shop"]) if world.capital_layout else int(job["shop"]) * 3
 		var shop_due: int = roundi(gross * (SHOP_RATES[world.tax_policy] + tax_bonus(world)) / 100.0)
 		result["shop_tax"] += shop_due
 		if world.capital_layout and index < world.resident_register.size():
@@ -162,13 +173,11 @@ static func settle(world: RefCounted) -> Dictionary:
 			register["commerce"]=shop_due
 		result["hires"] += int(family["hired"])
 		var net: int = maxi(0,gross-supplies-shop_due)
-		if world.capital_layout and shops.get(index,"") in Works.ELIGIBLE_SHOPS:
-			for building: Dictionary in world.buildings:
-				var id: String = building["id"]
-				if state["property"].get(id,-1)==index and building["state"]=="ready" and building["def_id"]==shops.get(index):
-					net -= Works.distribute(world,id,gross-supplies-shop_due)
-					break
+		if world.capital_layout and kind in Works.ELIGIBLE_SHOPS:
+			net -= Works.distribute(world,shop["id"],gross-supplies-shop_due)
 		var earnings: int = wage + (int(job["assigned"]) * 2) + net + int(job["workers"])
+		if world.capital_layout:
+			earnings+=supplies
 		_earn(family, earnings)
 		# 家用与偶发修缮形成支出，家大业大的账也可能从盈转亏。
 		var members: int = int(world.households[index]["adults"]) + world.households[index]["children"].size()
@@ -177,7 +186,7 @@ static func settle(world: RefCounted) -> Dictionary:
 		family["cash"] -= expenses
 		family["income"] -= expenses
 		family["tax"] = shop_due
-		family["occupation"] = _occupation(job, shops.get(index, ""))
+		family["occupation"] = _occupation(job, kind)
 		job["due"] = ceili((int(world.households[index]["adults"]) + world.households[index]["children"].size()) * 0.5)
 	_trade(world, jobs, result)
 	if not world.capital_layout:
@@ -271,6 +280,7 @@ static func _trade(world: RefCounted, jobs: Array[Dictionary], result: Dictionar
 	if world.capital_layout:
 		world.market_price=price
 		world.market_volume=volume
+		_restock_shops(world, jobs, suppliers, next, price)
 		world.pantry.clear()
 	for job: Dictionary in suppliers:
 		var remain: int = job["grain"]
@@ -279,6 +289,49 @@ static func _trade(world: RefCounted, jobs: Array[Dictionary], result: Dictionar
 			world.pantry[str(job["id"])]=kept
 			remain-=kept
 		_earn(families[job["id"]],mini(5,floori(remain/2.0)))
+
+
+# 原料消耗：按剩余批次均价计成本，耗尽时结清整数余差。
+static func _consume_shop_stock(world: RefCounted, id: String, amount: int) -> int:
+	if amount<=0:
+		return 0
+	var stock: Dictionary = world.shop_stock[id]
+	var cost: int = floori(float(stock["cost"])*amount/stock["grain"])
+	stock["grain"]-=amount
+	stock["cost"]-=cost
+	if stock["grain"]==0:
+		world.shop_stock.erase(id)
+	return cost
+
+
+# 商铺补货：居民买完口粮后，商户先用自家余粮，再按同价向其他户采购。
+static func _restock_shops(world: RefCounted, jobs: Array[Dictionary], suppliers: Array[Dictionary], next: int, price: int) -> void:
+	var families: Array = world.household_economy["families"]
+	for job: Dictionary in jobs:
+		if not job.has("shop_id"):
+			continue
+		var id: String = job["shop_id"]
+		var buyer: Dictionary = families[job["id"]]
+		var stock: Dictionary = world.shop_stock.get(id,{"grain":0,"cost":0})
+		var own: int = mini(job["grain"],SHOP_STOCK_LIMIT-stock["grain"])
+		job["grain"]-=own
+		stock["grain"]+=own
+		while stock["grain"]<SHOP_STOCK_LIMIT and buyer["cash"]>=price and next<suppliers.size():
+			var supplier: Dictionary = suppliers[next]
+			if supplier["grain"]<=0:
+				next+=1
+				continue
+			var amount: int = mini(SHOP_STOCK_LIMIT-stock["grain"],mini(supplier["grain"],floori(float(buyer["cash"])/price)))
+			var cost: int = amount*price
+			buyer["cash"]-=cost
+			buyer["income"]-=cost
+			supplier["grain"]-=amount
+			_earn(families[supplier["id"]],cost)
+			stock["grain"]+=amount
+			stock["cost"]+=cost
+			world.market_volume+=amount
+		if stock["grain"]>0:
+			world.shop_stock[id]=stock
 
 
 # 财务模块：规范居民现金上限并保留实际到账收入。
@@ -312,7 +365,7 @@ static func _by_trade(world: RefCounted) -> Dictionary:
 	var property: Dictionary = world.household_economy["property"]
 	for building: Dictionary in world.buildings:
 		if building["state"] == "ready" and building["def_id"] in SHOPS and property.has(building["id"]):
-			result[property[building["id"]]] = building["def_id"]
+			result[property[building["id"]]] = building
 	return result
 
 
