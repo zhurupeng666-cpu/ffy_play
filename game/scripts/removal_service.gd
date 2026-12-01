@@ -20,6 +20,8 @@ static func quote(world: RefCounted, id: String) -> Dictionary:
 		return {"ok":false,"reason":"承包道路由工程单验收，不宜从建筑面板移除"}
 	if building["def_id"] == "b_market" or world.household_economy.get("property", {}).has(id) or world.royal_works["homes"].has(id):
 		return {"ok": false, "reason": "这项产业属于居民，不能用领主拆除命令"}
+	if world.Education.TYPES.has(building["def_id"]) and not world.Education.roster(world,id).is_empty():
+		return {"ok":false,"reason":"教育设施仍有在读学生，请先停止招生，待学员结业后拆除"}
 	if building["def_id"] == "b_barracks":
 		for troop: Dictionary in world.troops:
 			if troop["barracks_id"] == id:
@@ -71,6 +73,7 @@ static func execute(world: RefCounted, id: String, command: String, expected: Di
 	world.resources = resources
 	world.buildings = records
 	world.estate_posts.erase(id)
+	world.education["closed"].erase(id)
 	world.retired_buildings = archive
 	world.removal_commands = commands
 	if active_work == id:

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/building_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "b_academy"
+display_name = "学堂"
+footprint = Vector2i(5, 5)
+cost = {"wood":45,"stone":28,"gold":65}
+build_work = 70

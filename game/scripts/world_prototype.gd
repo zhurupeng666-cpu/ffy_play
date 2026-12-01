@@ -71,6 +71,8 @@ var memorial_batch_button: Button
 var memorial_batch_items: Array[Dictionary] = []
 var memorial_signature: int = -1
 var field_card: Label
+var school_card: Label
+var school_intake: Button
 var invest_button: Button
 var asset_card: VBoxContainer
 var asset_label: Label
@@ -987,6 +989,7 @@ func _build_map_hud() -> void:
 	_build_category("畜牧","ranch",["b_ranch"])
 	_build_category("采集工坊","wood",["b_lumber","b_quarry","b_smithy"])
 	_build_category("道路城防","shield",["b_barracks","b_road","b_wall","b_gate"])
+	_build_category("教育","book",["b_academy","b_martial_school"])
 	build_palette.hide()
 	var contextual := HBoxContainer.new()
 	stack.add_child(contextual)
@@ -1091,6 +1094,8 @@ func _build_command_bar(layout: VBoxContainer) -> void:
 		_build_category("领主畜牧", "ranch", ["b_ranch"])
 	_build_category("采集工坊", "wood", ["b_lumber", "b_quarry", "b_smithy"])
 	_build_category("道路城防", "shield", ["b_barracks", "b_road", "b_wall", "b_gate"])
+	if not legacy_economy_fixture:
+		_build_category("教育","book",["b_academy","b_martial_school"])
 	cancel_build_button = _button(build_toolbar, "取消建造", _cancel_preview)
 	cancel_build_button.hide()
 	var divider := Control.new()
@@ -1520,6 +1525,9 @@ func _show_resident_row(row: int) -> void:
 	for p: int in range(entry["people"].size()):
 		details.append(Register.member_line(world,i,p))
 		details.append(State.Growth.display(entry["people"][p]["profile"]))
+		var schooling: String = State.Education.show_person(world,entry["people"][p]["profile"])
+		if not schooling.is_empty():
+			details.append(schooling)
 		for event: String in entry["people"][p]["profile"]["milestones"]:
 			details.append("  "+event)
 	var archive: Dictionary = world.resident_exits.get(str(i),{})
@@ -1533,6 +1541,9 @@ func _show_resident_row(row: int) -> void:
 	for former: Dictionary in archive.get("people",[]):
 		details.append("%s · 第 %d 日%s" % [former["name"],former["day"],former["reason"]])
 		details.append(State.Growth.display(former["profile"]))
+		var schooling: String = State.Education.show_person(world,former["profile"])
+		if not schooling.is_empty():
+			details.append(schooling)
 	details.append_array(["","[b]田宅与资产[/b]","田产 %d亩　渔船 %d艘　现金 %d金" % [asset["land"],asset["boats"],asset["cash"]],
 		"资产估值 %d金　上日净收入 %+d金　雇工 %d人" % [worth,asset["income"],asset["hired"]],
 		"家中存粮 %d" % world.pantry.get(str(i),0),
@@ -2768,6 +2779,12 @@ func _build_inspection_card() -> void:
 	field_card=Label.new()
 	field_card.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(field_card)
+	school_card=Label.new()
+	school_card.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(school_card)
+	var school_controls := HBoxContainer.new()
+	contents.add_child(school_controls)
+	school_intake=_button(school_controls,"停止招生",_toggle_school_intake)
 	asset_card = VBoxContainer.new()
 	contents.add_child(asset_card)
 	asset_label = Label.new()
@@ -2852,6 +2869,41 @@ func _refresh_residence_card(record: Dictionary) -> void:
 	if households.is_empty():
 		lines.append("目前空置")
 	resident_card.text = "\n".join(lines)
+
+
+# 教育详情：展示课程、学费、助学名额与实际入学名单。
+func _refresh_school(record: Dictionary) -> void:
+	var kind: String = record.get("def_id","")
+	school_card.visible=State.Education.TYPES.has(kind)
+	school_intake.hide()
+	if not school_card.visible:
+		return
+	var course: Dictionary = State.Education.TYPES[kind]
+	var lines: PackedStringArray = [
+		"%s · 修满 %d 个上课日结业" % [course["lesson"],State.Education.COURSE_DAYS],
+		"每日学费 %d 金 · 满额 %d 人 · 其中助学席 %d" % [course["fee"],course["capacity"],State.Education.AID_SEATS]]
+	if record["state"]=="ready":
+		var id: String = record["id"]
+		var open: bool = not world.education["closed"].has(id)
+		var enrolled: Array[Dictionary] = State.Education.roster(world,id)
+		lines.append("%s · 在读 %d/%d 人" % ["招生中" if open else "已停止招生",enrolled.size(),course["capacity"]])
+		for entry: Dictionary in world.resident_register:
+			for person: Dictionary in entry["people"]:
+				var row: Dictionary = world.education["students"].get(str(person["profile"]["id"]),{})
+				if row.get("school","")==id:
+					lines.append("%s · 第 %d/%d 日%s" % [person["name"],row["days"],State.Education.COURSE_DAYS," · 助学" if row["aid"] else ""])
+		school_intake.text="停止招生" if open else "恢复招生"
+		school_intake.show()
+	else:
+		lines.append("完工后开放招生")
+	school_card.text="\n".join(lines)
+
+
+# 招生控制：关闭入口后让在读学生继续上课，按钮实时反映当前状态。
+func _toggle_school_intake() -> void:
+	var open: bool = world.education["closed"].has(inspected_building_id)
+	if State.Education.set_intake(world,inspected_building_id,open):
+		_refresh_inspection()
 
 
 # 商铺卡片：并排展示市值、最新净利、估值依据和余下股权价格。
@@ -2948,6 +3000,7 @@ func _refresh_inspection() -> void:
 	inspection_decrease.disabled = not detail["decrease"]
 	inspection_increase.get_parent().visible = bool(detail.get("producer", false))
 	var record: Dictionary = Inspector.find(world, inspected_building_id)
+	_refresh_school(record)
 	if resident_card != null:
 		_refresh_residence_card(record)
 	var estate_producer: bool = world.estate_workers > 0 and bool(detail.get("producer", false))

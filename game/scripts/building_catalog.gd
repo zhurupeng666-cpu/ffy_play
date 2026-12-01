@@ -22,6 +22,8 @@ const RESTAURANT = preload("res://data/buildings/restaurant.tres")
 const BAKERY = preload("res://data/buildings/bakery.tres")
 const MANOR = preload("res://data/buildings/manor.tres")
 const INN = preload("res://data/buildings/inn.tres")
+const ACADEMY = preload("res://data/buildings/academy.tres")
+const MARTIAL_SCHOOL = preload("res://data/buildings/martial_school.tres")
 
 
 # 场地模块：独立维护大型用地尺寸，保留原类型、生产和军营归属。
@@ -96,4 +98,8 @@ static func find(id: String) -> Resource:
 			return MANOR
 		"b_inn":
 			return INN
+		"b_academy":
+			return ACADEMY
+		"b_martial_school":
+			return MARTIAL_SCHOOL
 	return null

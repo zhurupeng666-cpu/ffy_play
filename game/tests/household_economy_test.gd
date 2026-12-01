@@ -198,6 +198,8 @@ func _check_player_view() -> void:
 	_check(main.build_toolbar.get_child(1).get_popup().item_count == 1 and main.build_toolbar.get_child(3).get_popup().item_count == 4, "新版仍展示官营农渔或缺少市政建造")
 	_check(not main.build_palette.visible and not main.management_drawer.visible and not main.resource_summary.visible and main.map_tools.visible,"地图式主界面默认展开了多余面板")
 	main.build_entry.pressed.emit()
+	var education_menu: PopupMenu = main.build_toolbar.get_child(4).get_popup()
+	_check(education_menu.item_count==2 and education_menu.get_item_text(0).contains("学堂") and education_menu.get_item_text(1).contains("武堂"),"教育菜单缺少学堂或武堂")
 	_check(main.build_palette.visible,"建造入口无法展开分类")
 	main.region_toggle.pressed.emit()
 	_check(main.region_overview.visible and not main.build_palette.visible and not main.map_tools.visible,"进区域图未收起地图工具")

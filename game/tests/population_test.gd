@@ -273,6 +273,63 @@ func _check_personal_growth() -> void:
 	_check(State.from_snapshot(invalid)==null,"存档接受重复个人编号")
 
 
+# 教育验收：施工需审批，文武独立招生，助学、结业和存档均能核对。
+func _check_education() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,52273)
+	State.Register.sync_people(world)
+	world.resources={"gold":2200,"wood":800,"stone":800,"food":500}
+	var schools: Array[String] = []
+	for kind: String in ["b_academy","b_martial_school"]:
+		for x: int in range(14,65,6):
+			if State.Permits.submit(world,kind,Vector2i(x,12),false):
+				var permit: Dictionary = world.building_permits.back()
+				var approval: Dictionary = State.Permits.rule(world,permit,true)
+				if approval["reason"].is_empty():
+					schools.append(approval["id"])
+					break
+	_check(schools.size()==2 and State.Education.schools(world).is_empty(),"学堂武堂无法施工，或未完工已招生")
+	if schools.size()!=2:
+		return
+	for record: Dictionary in world.buildings:
+		if record["id"] in schools:
+			record["state"]="ready"
+			record["work_done"]=record["work_required"]
+	var families: Array = world.household_economy["families"]
+	var profiles: Dictionary = {}
+	for owner: int in range(world.resident_register.size()):
+		families[owner]["cash"]=40 if owner<4 else 190
+		for person: Dictionary in world.resident_register[owner]["people"]:
+			var profile: Dictionary = person["profile"]
+			profile["potential"][0]=85
+			profile["potential"][1]=85
+			profiles[str(profile["id"])]=profile
+	world.paused=false
+	Clock.new(world).advance(State.DAY_TICKS)
+	var academy: Array[Dictionary] = State.Education.roster(world,schools[0])
+	var martial: Array[Dictionary] = State.Education.roster(world,schools[1])
+	_check(academy.size()==8 and martial.size()==6 and world.education["students"].size()==14,"两校招生容量或个人席位冲突")
+	for students: Array in [academy,martial]:
+		_check(students.filter(func(row:Dictionary)->bool: return row["aid"]).size()==2,"贫困户助学席被其他席位占用")
+	_check(not Removal.quote(world,schools[0])["ok"],"允许拆除仍在授课的学堂")
+	_check(State.Education.set_intake(world,schools[0],false),"无法暂停招生")
+	var raw: Dictionary = world.snapshot()
+	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(raw)))
+	_check(replay!=null and replay.education==world.education,"在读学校或助学档案读档丢失")
+	if replay==null:
+		return
+	Clock.new(world).advance(6*State.DAY_TICKS)
+	Clock.new(replay).advance(6*State.DAY_TICKS)
+	_check(world.education["graduates"].size()==14 and world.education["students"].is_empty(),"修满七个上课日未结业")
+	for key: String in world.education["graduates"]:
+		var profile: Dictionary = profiles[key.get_slice(":",0)]
+		_check(State.Education.show_person(world,profile).contains("结业"),"结业未写入居民册")
+	_check(world.snapshot()==replay.snapshot(),"课程和培训收支未能读档重放")
+	var ready: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
+	_check(ready!=null and Removal.quote(world,schools[0])["ok"],"结业后仍占据学校或毕业记录不能读档")
+
+
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
 func _check_estate(store: RefCounted) -> void:
 	var world: RefCounted = State.new()
@@ -318,6 +375,7 @@ func _run() -> void:
 	_check_families(store)
 	_check_retirement()
 	_check_personal_growth()
+	_check_education()
 	_check_succession()
 	_check_child_heir()
 	_check_contract_transfer()

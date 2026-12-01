@@ -205,7 +205,8 @@ static func settle(world: RefCounted) -> Dictionary:
 		job["due"] = ceili((int(world.households[index]["adults"]) + world.households[index]["children"].size()) * 0.5)
 	_trade(world, jobs, result)
 	if world.capital_layout:
-		world.Growth.develop(world,jobs,day)
+		var studied: Dictionary = world.Education.settle(world,day)
+		world.Growth.develop(world,jobs,day,studied)
 		for job: Dictionary in jobs:
 			var owner: int = job["id"]
 			var reservations: int = int(contracts.get(owner,0))+int(builders.get(owner,0))

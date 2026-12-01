@@ -141,6 +141,8 @@ static func building(canvas: Control, id: String, center: Vector2, spread: float
 			_flag(canvas, center - Vector2(0, 92), Color("#c2a762"))
 		"b_smithy":
 			_smithy(canvas, center)
+		"b_academy","b_martial_school":
+			_education_campus(canvas,center,id=="b_martial_school",front)
 		"b_granary":
 			_house(canvas, center + Vector2(-6, -5), 36, 30, Color("#77654d"), Color("#c3a477"), "store", 2.2 if spread > 1.0 else 1.45)
 			for offset: Vector2 in [Vector2(-39, 23),Vector2(-26,29),Vector2(32,21),Vector2(41,27)]:
@@ -151,6 +153,27 @@ static func building(canvas: Control, id: String, center: Vector2, spread: float
 				_house(canvas, center + Vector2(44 * spread, 4), 38, 26, Color("#936838"), Color("#bc9866"), "store", 2.1)
 				for offset: Vector2 in [Vector2(41, 40), Vector2(58, 36), Vector2(76, 32), Vector2(96, 23)]:
 					_crate(canvas, center + offset)
+
+# 教育外观：学堂用灰青瓦和讲案，武堂用暖瓦、木桩和铺砂练习坪。
+static func _education_campus(canvas: Control,center: Vector2,martial: bool,front: int) -> void:
+	var paving: Color = Color("#ae8956") if martial else Color("#a3a394")
+	_poly(canvas,center,[Vector2(-91,15),Vector2(0,-32),Vector2(91,15),Vector2(0,59)],paving)
+	for step: int in range(4):
+		var start := Vector2(-60+step*20,13+step*9)
+		_stroke(canvas,center,start,start+Vector2(22,-10),paving.lightened(0.20),2)
+	var roof: Color = Color("#914b36") if martial else Color("#465f60")
+	_house(canvas,center+Vector2(0,-15),45,32,roof,Color("#cfb795"),"timber",1.42,front)
+	_shop_sign(canvas,center+Vector2(0,-10),Color("#b05839") if martial else Color("#3a7770"))
+	if martial:
+		for offset: Vector2 in [Vector2(-36,20),Vector2(-14,30),Vector2(8,40)]:
+			_stroke(canvas,center,offset,offset-Vector2(0,20),Color("#633f2d"),5)
+			_stroke(canvas,center,offset-Vector2(6,14),offset+Vector2(6,-14),Color("#956f4c"),4)
+		_flag(canvas,center+Vector2(48,-5),Color("#c17e4f"))
+	else:
+		for offset: Vector2 in [Vector2(-34,18),Vector2(-12,28),Vector2(9,39)]:
+			_poly(canvas,center+offset,[Vector2(-8,0),Vector2(0,-5),Vector2(8,0),Vector2(0,5)],Color("#6c523c"))
+			_pixel(canvas,center+offset,Vector2(-3,-3),Vector2(5,3),Color("#f0dec0"))
+		_tree(canvas,center+Vector2(38,14),Color("#426650"))
 
 # 民居变体：灰瓦平房、木梁双层、小合院与草顶林屋沿用相同占地。
 static func _vernacular_home(canvas: Control, at: Vector2, front: int, variation: int) -> void:

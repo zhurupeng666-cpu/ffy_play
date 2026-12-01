@@ -263,7 +263,7 @@ static func efficiency(job: Dictionary,role: String) -> float:
 
 
 # 家庭发展：保住口粮与现金缓冲，一户每日最多支付一人短训，并可利用家业陪学。
-static func develop(world: RefCounted,jobs: Array[Dictionary],day: int) -> void:
+static func develop(world: RefCounted,jobs: Array[Dictionary],day: int,studied: Dictionary = {}) -> void:
 	for job: Dictionary in jobs:
 		var owner: int = job["id"]
 		var family: Dictionary = world.household_economy["families"][owner]
@@ -278,7 +278,7 @@ static func develop(world: RefCounted,jobs: Array[Dictionary],day: int) -> void:
 				continue
 			if profile["next_review"]<=day:
 				_review(profile,resources,job["due"]>0,day)
-			if person["majority"]<=day or profile["path"]<0:
+			if person["majority"]<=day or profile["path"]<0 or studied.has(str(profile["id"])):
 				continue
 			var focus: int = profile["path"]
 			if resources[focus]>=40:
