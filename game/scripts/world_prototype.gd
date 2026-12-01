@@ -47,6 +47,7 @@ var world: RefCounted = State.new()
 var legacy_economy_fixture: bool = false
 var auto_lifecycle_for_test: bool = false
 var automatic_lifecycle: bool = false
+var autosave_protected: bool = false
 var works_totals: Label
 var overdue_roads: OptionButton
 var overdue_actions: HBoxContainer
@@ -1198,6 +1199,11 @@ func _refresh_memorial() -> void:
 # 列表构造：分类可筛选军务、民生及臣属处理过的事务。
 func _populate_memorial() -> void:
 	var items: Array = world.chancery["claims"]+world.building_permits if memorial_filter.selected==0 else world.chancery["items"]
+	if memorial_filter.selected==0:
+		items.sort_custom(func(a:Dictionary,b:Dictionary)->bool:
+			var left: int = State.Permits.priority(a)
+			var right: int = State.Permits.priority(b)
+			return a["day"]>b["day"] if left==right else left>right)
 	var previous: Variant = null
 	var selected: PackedInt32Array = memorial_list.get_selected_items()
 	if not selected.is_empty():
@@ -1245,6 +1251,7 @@ func _read_memorial(index: int) -> void:
 			var stock: Dictionary = definition.cost
 			fee="批准后支出 %d 金、%d 木材、%d 石材。" % [stock.get("gold",0),stock.get("wood",0),stock.get("stone",0)]
 		memorial_detail.text="[b]%s[/b]\n第%d日呈报\n位置 (%d,%d) · %d×%d 格\n\n%s" % [_permit_title(item),item["day"],item["cell"][0],item["cell"][1],definition.footprint.x,definition.footprint.y,fee]
+		memorial_detail.append_text("\n第%d日到期；未批会释放预留地块。" % (item["day"]+State.Permits.MAX_PENDING_DAYS))
 	elif pending:
 		memorial_detail.text="[b]%s呈请开垦[/b]\n第%d日呈报\n\n申请开垦 %d 亩，拟种%s。\n准许后由该户承担 40 金，其中 8 金用于向皇家采购 4 份木材。随后在城外农区登记新田。" % [world.household_name(item["owner"]),item["day"],item["acres"],State.Book.CROPS[item["crop"]]]
 	else:
@@ -1678,6 +1685,7 @@ func _save() -> void:
 	if not store.save_world(world):
 		status_label.text = "保存失败：" + store.error_message
 		return
+	autosave_protected=false
 	_refresh_save_stamp()
 	status_label.text = "已新增存档 · 游戏第%d日" % world.current_day()
 
@@ -1798,8 +1806,21 @@ func _load(save_id: int = 0) -> void:
 	_cancel_army_disband()
 	_cancel_removal()
 	var candidate: RefCounted = store.load_world(save_id)
-	if candidate == null:
-		status_label.text = store.error_message
+	var recovered: bool = false
+	if candidate==null and save_id==0:
+		autosave_protected=true
+		for row: Dictionary in store.list_saves():
+			var previous: int = row["id"]
+			candidate=store.load_world(previous)
+			if candidate!=null:
+				save_id=previous
+				recovered=true
+				break
+	if candidate==null:
+		status_label.text=store.error_message
+		if autosave_protected:
+			status_label.text="未找到可读取的进度，已暂停自动存档"
+			notice_strip.show()
 		return
 	_clear_inspection()
 	_end_court_edit()
@@ -1817,7 +1838,10 @@ func _load(save_id: int = 0) -> void:
 	town_map.cancel_preview()
 	_sync_building_view()
 	status_label.text = "读取成功：已恢复日期、资源、建筑与暂停状态"
-	_refresh_save_stamp(save_id, true)
+	if recovered:
+		status_label.text="最新档无法读取，已恢复旧档。手动保存可恢复自动存档"
+		notice_strip.show()
+	_refresh_save_stamp(save_id,true)
 	_refresh()
 
 
@@ -1862,6 +1886,8 @@ func _request_game_exit() -> void:
 
 # 自动存档模块：复用普通存档的事务和七档轮换。
 func _save_on_exit() -> bool:
+	if autosave_protected:
+		return true
 	return store.save_world(world,"退出自动存档")
 
 
@@ -2186,8 +2212,10 @@ func _refresh_workforce_tooltips() -> void:
 	var hired: int = 0
 	for count: int in Works.Labor.assigned(world).values():
 		hired+=count
-	idle.get_parent().get_parent().get_parent().tooltip_text = "劳动力%d − 皇家施工%d − 生产%d − 军职%d − 承包工%d = 可用%d" % [
-		world.workforce_capacity(), world.builders - world.estate_builders, world.production_workers() - Estate.production_count(world), Army.people(world.troops,true),hired,world.idle_workers(),
+	var road_roster: Dictionary = Works.Labor.assigned(world)
+	var civil: int = world.private_crews(road_roster,Works.Labor.public_slots(world,road_roster))["sites"].size() if world.capital_layout else 0
+	idle.get_parent().get_parent().get_parent().tooltip_text = "劳动力%d − 皇家施工%d − 生产%d − 军职%d − 承包工%d − 民建%d = 可用%d" % [
+		world.workforce_capacity(), world.builders - world.estate_builders, world.production_workers() - Estate.production_count(world), Army.people(world.troops,true),hired,civil,world.idle_workers(),
 	]
 
 

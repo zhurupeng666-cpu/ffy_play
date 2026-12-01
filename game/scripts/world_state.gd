@@ -37,6 +37,7 @@ var household_economy: Dictionary = {}
 var capital_layout: bool = false
 var palace_decor: Dictionary = Courts.initial()
 var building_permits: Array[Dictionary] = []
+var completed_road_shifts: Dictionary = {}
 var royal_works: Dictionary = Works.initial()
 var chancery: Dictionary = Book.initial()
 var resident_register: Array = []
@@ -178,7 +179,9 @@ func settle_days() -> void:
 		if capital_layout:
 			Register.sync_people(self)
 			Rural.expire(self)
+			Permits.expire(self)
 		var private_bill: Dictionary = HouseEconomy.settle(self) if not household_economy.is_empty() else {}
+		completed_road_shifts.clear()
 		var sources: Dictionary = collect_food()
 		if not private_bill.is_empty():
 			sources["tax_grain"] = private_bill["tax_grain"]
@@ -239,7 +242,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 37
+		data["version"] = 38
+		data["completed_road_shifts"] = completed_road_shifts.duplicate()
 		data["building_permits"] = building_permits.duplicate(true)
 		Rural.sync_titles(self)
 		data["chancery"] = chancery.duplicate(true)
@@ -257,7 +261,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -384,6 +388,16 @@ static func from_snapshot(data: Variant) -> RefCounted:
 			return null
 	if version >= 27 and not HouseEconomy.restore(state, data.get("household_economy")):
 		return null
+	if version>=38:
+		var shifts: Variant = data.get("completed_road_shifts")
+		if not shifts is Dictionary or shifts.size()>state.households.size():
+			return null
+		for key: Variant in shifts:
+			if not key is String or not key.is_valid_int() or key!=str(key.to_int()) or key.to_int()<0 or key.to_int()>=state.households.size():
+				return null
+			if not _valid_integer(shifts[key],1,state.households[key.to_int()]["adults"]):
+				return null
+			state.completed_road_shifts[key]=int(shifts[key])
 	if version >= 30 and not Works.restore(state,data.get("royal_works"),version>=32,version>=35,version>=37):
 		return null
 	if state.capital_layout:
@@ -635,11 +649,40 @@ func builder_owner(record: Dictionary) -> int:
 	return household_economy.get("property",{}).get(record["id"],royal_works["homes"].get(record["id"],-1))
 
 
+# 公共岗位总量：排除了领主专属劳力，供住户公共岗位分配复用。
+func public_worker_count() -> int:
+	return builders-estate_builders+production_workers()-Estate.production_count(self)+Army.people(troops,true)
+
+
+# 民建工班：道路与公共岗位优先，住户自建和街坊集市从同一余额占用。
+func private_crews(contracted: Dictionary, public: Dictionary) -> Dictionary:
+	var homes: Dictionary = {}
+	var sites: Dictionary = {}
+	var market: String = ""
+	for record: Dictionary in buildings:
+		if record["state"]!="constructing":
+			continue
+		var owner: int = builder_owner(record)
+		if owner==-2 and market.is_empty():
+			market=record["id"]
+		elif owner>=0 and not homes.has(owner) and households[owner]["adults"]>int(contracted.get(owner,0))+int(public.get(owner,0)):
+			homes[owner]=1
+			sites[record["id"]]=true
+	if not market.is_empty():
+		for owner: int in range(households.size()):
+			if households[owner]["adults"]>int(contracted.get(owner,0))+int(public.get(owner,0))+int(homes.get(owner,0)):
+				homes[owner]=int(homes.get(owner,0))+1
+				sites[market]=true
+				break
+	return {"homes":homes,"sites":sites}
+
+
 # 施工推进：每户同时推进一处自筹工地，官建保留原有队列与工时结算。
 func advance_construction() -> void:
 	if capital_layout and not royal_works["roads"].is_empty():
 		Works.advance_contracts(self)
-	var used: Dictionary = {}
+	var contracts: Dictionary = Works.Labor.assigned(self)
+	var civil_crews: Dictionary = private_crews(contracts,Works.Labor.public_slots(self,contracts))["sites"] if capital_layout else {}
 	var official: Dictionary = {}
 	for building: Dictionary in buildings:
 		if building["state"]!="constructing":
@@ -648,9 +691,8 @@ func advance_construction() -> void:
 		if owner==-3:
 			continue
 		if capital_layout and owner!=-1:
-			if used.has(owner) or (owner>=0 and households[owner]["adults"]<=0):
+			if not civil_crews.has(building["id"]):
 				continue
-			used[owner]=true
 			building["work_done"]+=1
 			if building["work_done"]==building["work_required"]:
 				building["state"]="ready"
@@ -675,6 +717,8 @@ func advance_construction() -> void:
 func construction_crews() -> Dictionary:
 	var crews: Dictionary = {}
 	var used: Dictionary = {}
+	var contracts: Dictionary = Works.Labor.assigned(self)
+	var civil_crews: Dictionary = private_crews(contracts,Works.Labor.public_slots(self,contracts))["sites"] if capital_layout else {}
 	for record: Dictionary in buildings:
 		if record["state"]!="constructing":
 			continue
@@ -684,7 +728,7 @@ func construction_crews() -> Dictionary:
 			crews[record["id"]]=Works.Labor.count(order) if Works.Labor.working(self,order) and record["work_done"]<record["work_required"]-1 else 0
 		elif not used.has(owner):
 			used[owner]=true
-			crews[record["id"]]=builders if owner==-1 else (1 if owner==-2 or households[owner]["adults"]>0 else 0)
+			crews[record["id"]]=builders if owner==-1 else int(civil_crews.has(record["id"]))
 	return crews
 
 
@@ -703,10 +747,14 @@ func workforce_capacity() -> int:
 
 # 统计模块：施工岗位计入可就业人口，保持人口与岗位守恒。
 func idle_workers() -> int:
+	var roster: Dictionary = Works.Labor.assigned(self)
 	var contracted: int = 0
-	for amount: int in Works.Labor.assigned(self).values():
+	for amount: int in roster.values():
 		contracted+=amount
-	return workforce_capacity()-contracted-(builders-estate_builders)-(production_workers()-Estate.production_count(self))-Army.people(troops,true)
+	var left: int = workforce_capacity()-contracted-public_worker_count()
+	if capital_layout:
+		left-=private_crews(roster,Works.Labor.public_slots(self,roster))["sites"].size()
+	return left
 
 
 # 领主空闲人数：只计独立编额，不向居民或军队岗位借用。

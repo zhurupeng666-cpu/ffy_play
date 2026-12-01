@@ -102,6 +102,7 @@ static func settle(world: RefCounted) -> Dictionary:
 	var fishing: Dictionary = _fishing_access(world)
 	var contracts: Dictionary = Works.Labor.assigned(world)
 	var public_jobs: Dictionary = Works.Labor.public_slots(world,contracts)
+	var builders: Dictionary = world.private_crews(contracts,public_jobs)["homes"] if world.capital_layout else {}
 	var shops: Dictionary = _by_trade(world)
 	var fields: Dictionary = Fields.active_fields(world) if world.capital_layout else {}
 	for offset: int in range(families.size()):
@@ -109,7 +110,7 @@ static func settle(world: RefCounted) -> Dictionary:
 		var adults: int = world.households[index]["adults"]
 		# 官府和军队先占用人手，轮换分摊，避免永远扣在最早登记的家庭。
 		var assigned: int = public_jobs[index]
-		adults-=int(contracts.get(index,0))
+		adults-=int(contracts.get(index,0))+int(builders.get(index,0))
 		families[index]["hired"] = 0
 		families[index]["income"] = 0
 		families[index]["tax"] = 0
@@ -208,25 +209,26 @@ static func _hire(families: Array, jobs: Array[Dictionary], hands: Array[Diction
 	var available: int = 0
 	for buyer: Dictionary in jobs:
 		var owner: Dictionary = families[buyer["id"]]
-		var boats_left: int = maxi(0, int(owner["boats"]) * 2 - int(buyer["fish"]))
-		var acres_left: int = maxi(0, ceili(int(buyer["land"]) / 5.0) - int(buyer["farm"]))
-		var vacancies: int = mini(4, boats_left + acres_left)
-		while available < hands.size() and vacancies > 0 and int(owner["cash"]) >= 8:
-			var worker: Dictionary = hands[available]
-			if worker["workers"] <= 0:
-				available += 1
+		var boats_left: int = maxi(0,int(owner["boats"])*2-int(buyer["fish"]))
+		var acres_left: int = maxi(0,ceili(int(buyer["land"])/5.0)-int(buyer["farm"]))
+		var vacancies: int = mini(4,boats_left+acres_left)
+		var cursor: int = available
+		while cursor<hands.size() and vacancies>0 and owner["cash"]>=8:
+			var worker: Dictionary = hands[cursor]
+			if worker["workers"]<=0 or worker["id"]==buyer["id"]:
+				cursor+=1
 				continue
-			if worker["id"] == buyer["id"]:
-				break
-			var task: String = "fish" if boats_left > 0 else "farm"
-			buyer[task] += 1
-			boats_left -= int(task == "fish")
-			worker["workers"] -= 1
-			worker["wage"] = int(worker.get("wage", 0)) + 2
-			owner["cash"] -= 2
-			owner["income"] -= 2
-			owner["hired"] += 1
-			vacancies -= 1
+			var task: String = "fish" if boats_left>0 else "farm"
+			buyer[task]+=1
+			boats_left-=int(task=="fish")
+			worker["workers"]-=1
+			worker["wage"]=int(worker.get("wage",0))+2
+			owner["cash"]-=2
+			owner["income"]-=2
+			owner["hired"]+=1
+			vacancies-=1
+		while available<hands.size() and hands[available]["workers"]<=0:
+			available+=1
 
 
 # 交易模块：先吃自家粮，再按每份1金币买卖本地余粮，公共仓只补当日缺口。

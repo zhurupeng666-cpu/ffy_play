@@ -131,6 +131,9 @@ static func _accept(world: RefCounted, order: Dictionary, road: Dictionary) -> v
 		if entry["finished"]==0 and entry["cell"]==order["cell"] and entry["owner"]==order["owner"]:
 			entry["finished"]=world.current_day()
 			break
+	if order.has("hire") and order["hire"]["paid_day"]>0:
+		for key: String in order["hire"]["crew"]:
+			world.completed_road_shifts[key]=int(world.completed_road_shifts.get(key,0))+int(order["hire"]["crew"][key])
 	world.royal_works["roads"].erase(order)
 	world.post_report("工程","道路完工验收","%s完成 (%d,%d) 路段，已支付工程款 %d 金。" % [world.household_name(order["owner"]),order["cell"][0],order["cell"][1],amount])
 
@@ -168,6 +171,8 @@ static func road_status(world: RefCounted, order: Dictionary) -> String:
 		if terms["alerted"] and world.current_day()>terms["deadline"] and road.is_empty():
 			return "招工逾期"
 		if not Labor.working(world,order):
+			if Labor.wage_ceiling(world,order)<Labor.MAX_WAGE and world.current_day()-order["due"]+Labor.START_WAGE>Labor.wage_ceiling(world,order):
+				return "旧合同工钱已达上限 · 待招工 %d/%d" % [Labor.count(order),Labor.MINIMUM]
 			return "%s %d/%d · 工钱%d金/日" % ["待招工" if road.is_empty() else "待复工",Labor.count(order),Labor.MINIMUM,terms["wage"]]
 		return "施工中 · %d人" % Labor.count(order)
 	return "施工中"
@@ -258,7 +263,8 @@ static func _award(world: RefCounted, order: Dictionary, active: Dictionary, day
 		var family: Dictionary = world.household_economy["families"][index]
 		if family["cash"] + family["land"]*14 + (85 if merchants.has(index) else 0) < 240:
 			continue
-		var offer: int = 30 + posmod(hash(Vector3i(world.household_economy["seed"],order["posted"],index)),13)
+		var floor_bid: int = material_cost+Labor.MINIMUM*Labor.MAX_WAGE
+		var offer: int = floor_bid+posmod(hash(Vector3i(world.household_economy["seed"],order["posted"],index)),ROAD_BUDGET-floor_bid+1)
 		var time: int = Labor.estimate(family["cash"],available,offer-material_cost)
 		var score: int = offer+time*3
 		if score<best_score or (score==best_score and offer<best):

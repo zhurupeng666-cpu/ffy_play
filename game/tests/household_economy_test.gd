@@ -80,6 +80,7 @@ func _run() -> void:
 	_check_player_view()
 	_check_royal_works()
 	_check_road_hiring()
+	_check_civic_repairs()
 	_check_manor_permits()
 	_check_legacy_road_acceptance()
 	_check_rural_migration()
@@ -289,6 +290,7 @@ func _check_reclamation() -> void:
 	var world: RefCounted = State.new()
 	world.capital_layout=true
 	Economy.activate(world,71342)
+	world.assign_builders(0)
 	var owner: int = 1
 	var family: Dictionary = world.household_economy["families"][owner]
 	family["cash"]=140
@@ -429,3 +431,31 @@ func _check_road_hiring() -> void:
 	world.tick+=State.DAY_TICKS*3
 	works.Labor.hire(world)
 	_check(works.resolve_shortage(world,waiting,true).is_empty() and waiting["owner"]==-1,"重发工程没有归还工班或退出旧中标状态")
+
+# 边界验收：同时覆盖低价街道、抢工后的民建停工、农渔雇工和奏章到期。
+func _check_civic_repairs() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	Economy.activate(world,71342)
+	world.tick=State.DAY_TICKS
+	world.assign_builders(0)
+	var order: Dictionary={"cell":[20,14],"owner":1,"bid":30,"due":1,"stock":true,"hire":State.Works.Labor.blank()}
+	order["hire"]["deadline"]=4
+	world.royal_works["roads"].append(order)
+	State.Works.Labor.hire(world)
+	_check(order["hire"]["wage"]==3 and State.Works.Labor.count(order)==2,"低价工程再度只够一个人的工资")
+	order["hire"]["crew"]={"0":world.households[0]["adults"]}
+	order["hire"]["paid_day"]=0
+	var id: String = Market.found(world,Vector2i(30,10),Catalog.for_construction("b_manor",true),20)
+	world.household_economy["property"][id]=0
+	world.advance_construction()
+	_check(world.buildings.back()["work_done"]==0 and world.construction_crews()[id]==0,"已被道路聘用的住户仍能自建")
+	var jobs: Array[Dictionary] = [{"id":0,"land":5,"fish":0,"farm":0,"workers":1},{"id":1,"land":0,"fish":0,"farm":0,"workers":1}]
+	var family: Array = [{"cash":50,"boats":0,"income":0,"hired":0},{"cash":50,"boats":0,"income":0,"hired":0}]
+	Economy._hire(family,jobs,jobs.duplicate())
+	_check(family[0]["hired"]==1 and jobs[1]["workers"]==0,"农户没能跳过本户雇到下一户")
+	var cell:=Vector2i(50,14)
+	_check(State.Permits.submit(world,"b_road",cell,true),"到期测试无法创建奏章")
+	world.tick+=State.DAY_TICKS*State.Permits.MAX_PENDING_DAYS
+	State.Permits.expire(world)
+	_check(world.building_permits.is_empty() and not world.occupied_cells().has(cell),"建造申请到期后没有释放地块")

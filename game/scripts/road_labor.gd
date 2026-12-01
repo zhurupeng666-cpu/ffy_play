@@ -4,6 +4,7 @@ extends RefCounted
 const MINIMUM: int = 2
 const TARGET: int = 4
 const START_WAGE: int = 3
+const MAX_WAGE: int = 6
 
 
 # 工班账：招工日、工钱及承建户雇来的居民按户记录。
@@ -24,6 +25,8 @@ static func count(order: Dictionary) -> int:
 # 人口占用：未出工的预招工班也占用共享劳力，避免两位承建商聘用同一人。
 static func assigned(world: RefCounted) -> Dictionary:
 	var totals: Dictionary = {}
+	for key: String in world.completed_road_shifts:
+		totals[int(key)]=world.completed_road_shifts[key]
 	for order: Dictionary in world.royal_works["roads"]:
 		for key: String in order.get("hire",{}).get("crew",{}):
 			var owner: int = int(key)
@@ -34,9 +37,7 @@ static func assigned(world: RefCounted) -> Dictionary:
 # 人口余额：官职与已有生产岗位先占用成年人，再把剩余人手开放给招工。
 static func public_slots(world: RefCounted, contracted: Dictionary) -> Dictionary:
 	var distribution: Dictionary = {}
-	var left: int = world.workforce_capacity()-world.idle_workers()
-	for amount: int in contracted.values():
-		left-=amount
+	var left: int = world.public_worker_count()
 	for step: int in range(world.households.size()):
 		var owner: int = (world.current_day()+step)%world.households.size()
 		var size: int = mini(maxi(0,left),world.households[owner]["adults"]-int(contracted.get(owner,0)))
@@ -62,11 +63,18 @@ static func hire(world: RefCounted) -> void:
 		var crew: Dictionary = order["hire"]
 		if crew["paid_day"]!=world.current_day():
 			crew["crew"]={}
-		crew["wage"]=mini(6,START_WAGE+maxi(0,world.current_day()-order["due"]))
+		var ceiling: int = wage_ceiling(world,order)
+		crew["wage"]=clampi(START_WAGE+maxi(0,world.current_day()-order["due"]),1,ceiling)
 		ordered.append(order)
 	ordered.sort_custom(func(a:Dictionary,b:Dictionary)->bool: return a["hire"]["wage"]>b["hire"]["wage"])
 	for order: Dictionary in ordered:
 		_match(world,order)
+
+
+# 工钱上限：至少给两人留工资，旧低价合同也不会因自动涨薪只剩一个岗位。
+static func wage_ceiling(world: RefCounted, order: Dictionary) -> int:
+	var materials: int = world.Works.price(world.Works.ROAD_STOCK.x,world.Works.ROAD_STOCK.y)
+	return clampi((order["bid"]-materials)/MINIMUM,1,MAX_WAGE)
 
 
 # 匹配模块：家庭按工资与自营机会比较，同一天先获得工资的工班先锁定人手。
@@ -88,6 +96,7 @@ static func _match(world: RefCounted, order: Dictionary) -> void:
 	available=mini(available,mini(contractor["cash"],margin)/wage)
 	var active: Dictionary = assigned(world)
 	var public: Dictionary = public_slots(world,active)
+	var private: Dictionary = world.private_crews(active,public)["homes"]
 	for offset: int in range(families.size()):
 		if available<=0:
 			break
@@ -98,7 +107,7 @@ static func _match(world: RefCounted, order: Dictionary) -> void:
 		var preference: int = 2+int(household["land"]>=5)+int(household["boats"]>0)+posmod(hash(Vector2i(owner,day)),2)
 		if wage<preference:
 			continue
-		var spare: int = world.households[owner]["adults"]-int(active.get(owner,0))-int(public[owner])
+		var spare: int = world.households[owner]["adults"]-int(active.get(owner,0))-int(public[owner])-int(private.get(owner,0))
 		var chosen: int = mini(available,spare)
 		if chosen>0:
 			terms["crew"][str(owner)]=chosen

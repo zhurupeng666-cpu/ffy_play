@@ -7,6 +7,7 @@ const Book = preload("res://scripts/memorial_book.gd")
 const Catalog = Build.Catalog
 const TITLES: Array[String] = ["","殷实商宅","豪商大院","江南园林府邸","防御堡垒府邸"]
 const WEALTH: Array[int] = [0,350,750,1500,1050]
+const MAX_PENDING_DAYS: int = 9
 const GOLD: Array[int] = [0,160,260,420,350]
 
 
@@ -34,6 +35,21 @@ static func costs(kind: String, level: int) -> Vector3i:
 # 标题模块：奏章、地图和居民册复用同一组院名。
 static func title(kind: String, level: int) -> String:
 	return TITLES[level] if kind=="b_manor" else Catalog.find(kind).display_name
+
+
+# 申请时效：超期释放地块并留档，居民可按当前条件重新报建。
+static func expire(world: RefCounted) -> void:
+	for index: int in range(world.building_permits.size()-1,-1,-1):
+		var item: Dictionary = world.building_permits[index]
+		if world.current_day()-item["day"]<MAX_PENDING_DAYS:
+			continue
+		world.building_permits.remove_at(index)
+		world.post_report("工程","建造申请到期","%s (%d,%d) 已释放预留地块。" % [title(item["kind"],item["level"]),item["cell"][0],item["cell"][1]])
+
+
+# 民生顺序：将粮仓与民田先列出，其次是住宅和道路，同类则先处理旧申请。
+static func priority(item: Dictionary) -> int:
+	return {"b_granary":0,"b_house":1,"b_road":2}.get(item["kind"],3) if item.has("kind") else 0
 
 
 # 占地模块：待批位置可见且不可重复提交，但此时没有工程实例和支出。
