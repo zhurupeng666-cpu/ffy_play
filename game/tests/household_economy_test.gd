@@ -396,6 +396,7 @@ func _check_legacy_road_acceptance() -> void:
 	Clock.new(world).advance(1)
 	var raw: Dictionary = world.snapshot()
 	raw["version"]=34
+	raw["population_report"].erase("exits")
 	raw["royal_works"].erase("tenders")
 	var order: Dictionary = raw["royal_works"]["roads"][0]
 	order.erase("stock")

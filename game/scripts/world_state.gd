@@ -20,6 +20,7 @@ const FoodLedger = preload("res://scripts/food_ledger.gd")
 const Placement = preload("res://scripts/placement_validator.gd")
 const Population = preload("res://scripts/population_service.gd")
 const Lifecycle = preload("res://scripts/resident_lifecycle.gd")
+const Succession = preload("res://scripts/estate_succession.gd")
 const DistrictMarket = preload("res://scripts/district_market.gd")
 const Capital = preload("res://scripts/capital_layout.gd")
 const Courts = preload("res://scripts/palace_courtyards.gd")
@@ -49,6 +50,8 @@ var resident_register: Array = []
 var households: Array = Population.initial(Population.START_POPULATION, Population.START_CHILDREN, 1)
 var population_report: Dictionary = {}
 var retired_residents: Dictionary = {}
+var resident_exits: Dictionary = {}
+var resident_activity: Dictionary = {}
 # 领主劳役：建筑工人数包含双方，单独记录领主人手以保留原生产公式。
 var estate_workers: int = 0
 var estate_builders: int = 0
@@ -106,7 +109,15 @@ func household_name(index: int) -> String:
 	if capital_layout and index>=resident_register.size():
 		Register.sync_people(self)
 	if index<resident_register.size():
-		return resident_register[index]["people"][0]["name"]+"家"
+		var people: Array = resident_register[index]["people"]
+		for member: Dictionary in people:
+			if member["majority"]<=current_day():
+				return member["name"]+"家"
+		if not people.is_empty():
+			return people[0]["name"]+"家"
+		var archived_name: String = resident_exits.get(str(index),{}).get("name","")
+		if not archived_name.is_empty():
+			return archived_name
 	return "住户%d" % (index+1)
 
 
@@ -184,10 +195,10 @@ func settle_days() -> void:
 	while last_settled_day < current_day() - 1:
 		if capital_layout:
 			Register.sync_people(self)
+			Register.assign_homes(self)
 			Rural.expire(self)
 			Permits.expire(self)
 		var private_bill: Dictionary = HouseEconomy.settle(self) if not household_economy.is_empty() else {}
-		completed_road_shifts.clear()
 		var sources: Dictionary = collect_food()
 		if not private_bill.is_empty():
 			sources["tax_grain"] = private_bill["tax_grain"]
@@ -210,13 +221,20 @@ func settle_days() -> void:
 		Army.settle(self)
 		last_settled_day += 1
 		Estate.settle(self)
-		if capital_layout and not household_economy.is_empty():
-			Lifecycle.retire(self)
-			Works.settle(self)
 		var buildings_before_market: int = buildings.size()
+		var exits: int = 0
+		if capital_layout and not household_economy.is_empty():
+			exits = Lifecycle.advance_exits(self)
+		completed_road_shifts.clear()
 		Population.settle(self)
 		if not household_economy.is_empty():
 			HouseEconomy.enroll(self)
+		if capital_layout and not household_economy.is_empty():
+			population_report["exits"]=exits
+			Register.sync_people(self)
+			Lifecycle.note_adult_heirs(self)
+			Lifecycle.retire(self)
+			Works.settle(self)
 		DistrictMarket.settle(self)
 		if capital_layout:
 			Register.sync_people(self)
@@ -249,7 +267,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 41
+		data["version"] = 42
+		data["resident_exits"] = resident_exits.duplicate(true)
 		data["retired_residents"] = retired_residents.duplicate()
 		data["shop_stock"] = shop_stock.duplicate(true)
 		data["local_market"]={"pantry":pantry.duplicate(),"price":market_price,"volume":market_volume}
@@ -271,10 +290,10 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
-	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
+	if not _valid_integer(data["population"], 0 if int(data["version"])>=42 else Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
 		return null
 	if data["last_settled_day"] != int(float(data["tick"]) / DAY_TICKS):
 		return null
@@ -310,10 +329,10 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	# 人口迁移模块：旧档保留原总数与岗位，儿童从当前日期开始获得成年计划。
 	if version < 25:
 		state.households = Population.initial(state.population, state.dependents, state.current_day())
-	elif not Population.restore(state, data.get("households"), data.get("population_report")):
+	elif not Population.restore(state, data.get("households"), data.get("population_report"), version>=42):
 		return null
 	# 收支结算使用新增居民入住之前的人数，避免新档在增长当天无法读回。
-	var settled_population: int = state.population - int(state.population_report.get("joined", 0)) - int(state.population_report.get("born", 0))
+	var settled_population: int = state.population - int(state.population_report.get("joined", 0)) - int(state.population_report.get("born", 0)) + int(state.population_report.get("exits", 0))
 	# 历史迁移模块：旧档不虚构粮食收支，新版账单完整校验后才恢复。
 	if int(data["version"]) >= 6:
 		if not FoodLedger.valid(data.get("last_food_ledger"), state.last_settled_day, settled_population):
@@ -449,6 +468,8 @@ static func from_snapshot(data: Variant) -> RefCounted:
 		else:
 			Register.spread_manors(state)
 			Register.sync_people(state)
+		if version>=42 and not Lifecycle.restore_exits(state,data.get("resident_exits")):
+			return null
 		if version>=41 and not Lifecycle.restore_retired(state,data.get("retired_residents")):
 			return null
 		Register.assign_homes(state)
@@ -794,7 +815,7 @@ func workforce_capacity() -> int:
 
 # 户内劳动供给：儿童与退休人员继续在册，进入招工池的是可上工成年人。
 func household_workers(index: int) -> int:
-	return int(households[index]["adults"])-int(retired_residents.get(str(index),0))
+	return maxi(0,int(households[index]["adults"])-int(retired_residents.get(str(index),0)))
 
 
 # 统计模块：施工岗位计入可就业人口，保持人口与岗位守恒。

@@ -63,6 +63,9 @@ var memorial_filter: OptionButton
 var memorial_list: ItemList
 var memorial_detail: RichTextLabel
 var memorial_actions: HBoxContainer
+var transfer_actions: HBoxContainer
+var transfer_receiver: OptionButton
+var transfer_button: Button
 var memorial_batch: ConfirmationDialog
 var memorial_batch_button: Button
 var memorial_batch_items: Array[Dictionary] = []
@@ -1147,7 +1150,7 @@ func _build_memorial_window() -> void:
 	frame.add_child(layout)
 	memorial_filter=OptionButton.new()
 	layout.add_child(memorial_filter)
-	for section: String in ["待批","全部奏报"]+State.Book.SECTIONS+["需关注"]:
+	for section: String in ["待批","全部奏报"]+State.Book.SECTIONS+["需关注","产权交接"]:
 		memorial_filter.add_item(section)
 	memorial_filter.item_selected.connect(func(_index: int)->void: _populate_memorial())
 	var split := HSplitContainer.new()
@@ -1180,14 +1183,23 @@ func _build_memorial_window() -> void:
 	memorial_batch.exclusive=true
 	memorial_window.add_child(memorial_batch)
 	memorial_batch.confirmed.connect(_apply_memorial_batch)
+	transfer_actions=HBoxContainer.new()
+	reading.add_child(transfer_actions)
+	transfer_actions.hide()
+	transfer_receiver=OptionButton.new()
+	transfer_receiver.custom_minimum_size.x=170
+	transfer_actions.add_child(transfer_receiver)
+	transfer_button=_button(transfer_actions,"批准交接",_approve_succession)
 
 
 # 打开奏章：优先定位有待批的队列，否则打开最近奏报。
 func _open_memorial_window() -> void:
-	if not tender_unread.is_empty() and world.chancery["claims"].is_empty() and world.building_permits.is_empty():
+	var has_construction: bool = not world.chancery["claims"].is_empty() or not world.building_permits.is_empty()
+	var successions: bool = not State.Succession.pending(world).is_empty()
+	if not tender_unread.is_empty() and not has_construction and not successions:
 		_open_engineering_notices()
 		return
-	memorial_filter.select(0 if (not world.chancery["claims"].is_empty() or not world.building_permits.is_empty()) else 1)
+	memorial_filter.select(0 if has_construction else (memorial_filter.item_count-1 if successions else 1))
 	_populate_memorial()
 	memorial_window.popup_centered(Vector2i(780,470))
 
@@ -1196,11 +1208,12 @@ func _open_memorial_window() -> void:
 func _refresh_memorial() -> void:
 	if court_button==null:
 		return
-	var count: int = world.chancery["claims"].size()+world.building_permits.size()
+	var transfers: Array[Dictionary] = State.Succession.pending(world)
+	var count: int = world.chancery["claims"].size()+world.building_permits.size()+transfers.size()
 	court_button.text="奏章 · %d待批" % count if count>0 else ("奏章 · 工程" if not tender_unread.is_empty() else "奏章")
 	if not memorial_window.visible:
 		return
-	var signature: int = hash(world.chancery["claims"])+hash(world.chancery["items"])+hash(world.building_permits)
+	var signature: int = hash(world.chancery["claims"])+hash(world.chancery["items"])+hash(world.building_permits)+hash(transfers)
 	if signature!=memorial_signature:
 		memorial_signature=signature
 		_populate_memorial()
@@ -1209,6 +1222,10 @@ func _refresh_memorial() -> void:
 # 列表构造：分类可筛选军务、民生及臣属处理过的事务。
 func _populate_memorial() -> void:
 	var items: Array = world.chancery["claims"]+world.building_permits if memorial_filter.selected==0 else world.chancery["items"]
+	var transfer: bool = memorial_filter.get_item_text(memorial_filter.selected)=="产权交接"
+	if transfer:
+		items=State.Succession.pending(world)
+	transfer_actions.hide()
 	if memorial_filter.selected==0:
 		items.sort_custom(func(a:Dictionary,b:Dictionary)->bool:
 			var left: int = State.Permits.priority(a)
@@ -1223,12 +1240,12 @@ func _populate_memorial() -> void:
 	for i: int in range(items.size()-1,-1,-1):
 		var item: Dictionary = items[i]
 		var section: String = memorial_filter.get_item_text(memorial_filter.selected)
-		if section=="需关注":
-			if item["title"] not in ["道路招工逾期","粮仓告急","军需欠拨","建造申请到期","垦荒申请到期"]:
+		if not transfer and section=="需关注":
+			if item["title"] not in ["道路招工逾期","粮仓告急","军需欠拨","建造申请到期","垦荒申请到期","迁出意向","住户迁出","住户绝户"]:
 				continue
-		elif memorial_filter.selected>=2 and item["group"]!=section:
+		elif not transfer and memorial_filter.selected>=2 and item["group"]!=section:
 			continue
-		var label: String = _permit_title(item) if item.has("kind") else (world.household_name(item["owner"])+"呈请垦荒" if memorial_filter.selected==0 else item["title"])
+		var label: String = item["label"] if transfer else (_permit_title(item) if item.has("kind") else (world.household_name(item["owner"])+"呈请垦荒" if memorial_filter.selected==0 else item["title"]))
 		var row: int = memorial_list.add_item("第%d日 · %s" % [item["day"],label])
 		memorial_list.set_item_metadata(row,item)
 		if item==previous:
@@ -1239,6 +1256,38 @@ func _populate_memorial() -> void:
 	else:
 		memorial_list.select(choice)
 		_read_memorial(choice)
+
+
+# 交接奏章：查看原户、估值与交割范围，选择符合条件的承接户。
+func _read_succession(item: Dictionary) -> void:
+	memorial_actions.hide()
+	transfer_actions.show()
+	transfer_receiver.clear()
+	for buyer: int in range(world.households.size()):
+		if State.Succession.can_receive(world,item,buyer).is_empty():
+			transfer_receiver.add_item(world.household_name(buyer),buyer)
+	transfer_button.disabled=transfer_receiver.item_count==0
+	var terms: String = "原承包进度、预算和备料随合同交接，次日重新招工。" if item["kind"]=="contract" else "交接原户持有的 %d%%，对价 %d 金，款项记入原户清算账。" % [item["stake"],item["value"]]
+	memorial_detail.text="[b]%s[/b]\n原户：%s\n%s\n\n选择承接户后批准。未批期间继续托管。" % [item["label"],world.household_name(item["owner"]),terms]
+	if transfer_button.disabled:
+		memorial_detail.append_text("\n当前没有符合资格且买得起的住户。")
+
+
+# 批准产权：实时验证最新报价和承接户余额，完成后刷新地图与奏章。
+func _approve_succession() -> void:
+	var selected: PackedInt32Array = memorial_list.get_selected_items()
+	if selected.is_empty() or transfer_receiver.selected<0:
+		return
+	var item: Dictionary = memorial_list.get_item_metadata(selected[0])
+	var reason: String = State.Succession.approve(world,item,transfer_receiver.get_selected_id())
+	if not reason.is_empty():
+		_read_succession(item)
+		memorial_detail.append_text("\n\n"+reason)
+		return
+	_sync_building_view()
+	_refresh()
+	_populate_memorial()
+	status_label.text="产权交接已完成，结果已记入奏章"
 
 
 # 批复预览：把当前普通住宅与垦荒列给领主确认，资金和地块仍逐项重验。
@@ -1291,6 +1340,10 @@ func _permit_title(item: Dictionary) -> String:
 # 奏章正文：申请列出请垦亩数、拟种作物和费用承担方，已办列出结果。
 func _read_memorial(index: int) -> void:
 	var item: Dictionary = memorial_list.get_item_metadata(index)
+	transfer_actions.hide()
+	if memorial_filter.get_item_text(memorial_filter.selected)=="产权交接":
+		_read_succession(item)
+		return
 	var pending: bool = memorial_filter.selected==0
 	memorial_actions.visible=pending
 	memorial_batch_button.visible=pending and (not world.chancery["claims"].is_empty() or world.building_permits.any(func(entry:Dictionary)->bool: return entry["kind"]=="b_house" and entry["owner"]>=0))
@@ -1432,10 +1485,15 @@ func _populate_resident_list() -> void:
 		var entry: Dictionary = world.resident_register[i]
 		if not resident_scope.is_empty() and entry["address"] != resident_scope:
 			continue
+		var archive: Dictionary = world.resident_exits.get(str(i),{})
 		var title: String = "%s · %d人" % [world.household_name(i),entry["people"].size()]
+		if not archive.get("closed","").is_empty():
+			title="%s · 历史户籍%s" % [world.household_name(i),archive["closed"]]
 		var haystack: String = title + _address_text(entry["address"])
 		for person: Dictionary in entry["people"]:
 			haystack += person["name"]
+		for former: Dictionary in archive.get("people",[]):
+			haystack+=former["name"]
 		if not key.is_empty() and not haystack.contains(key):
 			continue
 		resident_list.add_item(title)
@@ -1461,6 +1519,16 @@ func _show_resident_row(row: int) -> void:
 		"", "[b]家庭成员 · %d人[/b]" % entry["people"].size()]
 	for p: int in range(entry["people"].size()):
 		details.append(Register.member_line(world,i,p))
+	var archive: Dictionary = world.resident_exits.get(str(i),{})
+	if not archive.get("closed","").is_empty():
+		details[1]="原址："+_address_text(archive["address"])
+		details.append("第 %d 日%s，现金栏显示该户的清算余额。" % [archive["day"],archive["closed"]])
+	elif archive.get("notice",0)>0:
+		details.append("第 %d 日提出迁出意向，三日后复核。" % archive["notice"])
+	elif world.households[i]["adults"]==0:
+		details.append("户产托管 · 待在籍成员成年接任。")
+	for former: Dictionary in archive.get("people",[]):
+		details.append("%s · 第 %d 日%s" % [former["name"],former["day"],former["reason"]])
 	details.append_array(["","[b]田宅与资产[/b]","田产 %d亩　渔船 %d艘　现金 %d金" % [asset["land"],asset["boats"],asset["cash"]],
 		"资产估值 %d金　上日净收入 %+d金　雇工 %d人" % [worth,asset["income"],asset["hired"]],
 		"家中存粮 %d" % world.pantry.get(str(i),0),
@@ -2115,7 +2183,7 @@ func _refresh_builder_controls() -> void:
 func _refresh_population() -> void:
 	var adulthood: Dictionary = Population.next_adulthood(world.households)
 	_set_numbers({
-		"households": world.households.size(), "children": world.dependents,
+		"households": world.households.filter(func(h:Dictionary)->bool: return h["adults"]>0 or not h["children"].is_empty()).size(), "children": world.dependents,
 		"next_adult_day": "第%d日" % adulthood["day"] if adulthood["day"] > 0 else "—",
 		"next_adult_count": adulthood["count"],
 	})
@@ -2123,7 +2191,7 @@ func _refresh_population() -> void:
 	var block: String = Population.growth_block(world, Population.MIGRANT_SIZE)
 	population_hint.text = "下次移民检查在第%d日结算。%s" % [next_check, "目前符合条件" if block.is_empty() else block]
 	var report: Dictionary = world.population_report
-	population_event.text = "上次日结：迁入%d · 出生%d · 成年%d｜在册退休%d" % [report.get("joined", 0), report.get("born", 0), report.get("matured", 0), world.population-world.dependents-world.workforce_capacity()]
+	population_event.text = "上次日结：迁入%d · 出生%d · 成年%d · 退出%d｜在册退休%d" % [report.get("joined", 0), report.get("born", 0), report.get("matured", 0), report.get("exits",0), world.population-world.dependents-world.workforce_capacity()]
 	population_event.visible = not report.is_empty()
 	var signature: String = JSON.stringify([world.households, world.household_economy, world.legions])
 	if signature == household_signature:

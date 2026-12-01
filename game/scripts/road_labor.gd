@@ -63,6 +63,8 @@ static func hire(world: RefCounted) -> void:
 		var crew: Dictionary = order["hire"]
 		if crew["paid_day"]!=world.current_day():
 			crew["crew"]={}
+		if world.households[order["owner"]]["adults"]==0:
+			continue
 		var ceiling: int = wage_ceiling(world,order)
 		crew["wage"]=clampi(START_WAGE+maxi(0,world.current_day()-order["due"]),1,ceiling)
 		ordered.append(order)
@@ -126,7 +128,7 @@ static func _match(world: RefCounted, order: Dictionary) -> void:
 
 # 出勤判断：承建商付过当日工资且招齐最低人数才允许推进。
 static func working(world: RefCounted, order: Dictionary) -> bool:
-	return not order.has("hire") or (count(order)>=MINIMUM and order["hire"]["paid_day"]==world.current_day())
+	return world.households[order["owner"]]["adults"]>0 and (not order.has("hire") or (count(order)>=MINIMUM and order["hire"]["paid_day"]==world.current_day()))
 
 
 # 合同校验：只还原合法户号、每户人数、工资与期限。

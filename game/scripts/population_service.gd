@@ -96,8 +96,8 @@ static func _integer(value: Variant, low: int, high: int) -> bool:
 
 
 # 快照恢复：家庭汇总必须等于当前人口，日结报告用于对账人口变化。
-static func restore(world: RefCounted, families: Variant, report: Variant) -> bool:
-	if not families is Array or families.is_empty() or families.size() > world.population or not report is Dictionary:
+static func restore(world: RefCounted, families: Variant, report: Variant, allows_exits: bool = false) -> bool:
+	if not families is Array or families.is_empty() or families.size() > (120000 if allows_exits else world.population) or not report is Dictionary:
 		return false
 	var children: int = 0
 	var adults: int = 0
@@ -111,7 +111,7 @@ static func restore(world: RefCounted, families: Variant, report: Variant) -> bo
 			if not _integer(date, day + 1, day + CHILD_GROWTH_DAYS) or (not dates.is_empty() and int(date) < dates[-1]):
 				return false
 			dates.append(int(date))
-		if source["adults"] == 0 and dates.is_empty():
+		if not allows_exits and source["adults"] == 0 and dates.is_empty():
 			return false
 		adults += int(source["adults"])
 		children += dates.size()
@@ -120,7 +120,7 @@ static func restore(world: RefCounted, families: Variant, report: Variant) -> bo
 		return false
 	if not report.is_empty():
 		var settled: int = world.last_settled_day
-		if report.size() != 4 or not _integer(report.get("day"), settled, settled) or settled < 1:
+		if report.size() not in ([4,5] if allows_exits else [4]) or not _integer(report.get("day"), settled, settled) or settled < 1:
 			return false
 		if not _integer(report.get("joined"), 0, MIGRANT_SIZE) or int(report["joined"]) not in [0, MIGRANT_SIZE]:
 			return false
@@ -128,8 +128,13 @@ static func restore(world: RefCounted, families: Variant, report: Variant) -> bo
 			return false
 		if (report["joined"] > 0 and settled % MIGRATION_PERIOD != 0) or (report["born"] > 0 and settled % BIRTH_PERIOD != 0):
 			return false
-		if world.population - int(report["joined"]) - int(report["born"]) < START_POPULATION:
+		var exited: Variant = report.get("exits",0)
+		if not _integer(exited,0,MAX_POPULATION) or (report.size()==5 and not report.has("exits")):
+			return false
+		if not _integer(world.population-int(report["joined"])-int(report["born"])+int(exited),0 if allows_exits else START_POPULATION,MAX_POPULATION):
 			return false
 		world.population_report = {"day": settled, "joined": int(report["joined"]), "born": int(report["born"]), "matured": int(report["matured"])}
+		if report.has("exits"):
+			world.population_report["exits"]=int(exited)
 	world.households = normalized
 	return true

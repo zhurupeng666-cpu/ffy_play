@@ -90,7 +90,7 @@ static func pending_slots(world: RefCounted) -> int:
 # 工程工班：每一步之后即时验收，备料补足后的旧工程也不必等下一次日结。
 static func advance_contracts(world: RefCounted) -> void:
 	for order: Dictionary in world.royal_works["roads"].duplicate():
-		if order["owner"]<0:
+		if order["owner"]<0 or world.households[order["owner"]]["adults"]==0:
 			continue
 		var road: Dictionary = road_site(world,order["cell"])
 		if not Labor.working(world,order) and (road.is_empty() or road["work_done"]<road["work_required"]-1):
@@ -160,6 +160,8 @@ static func _blocking_reason(world: RefCounted, order: Dictionary) -> String:
 
 # 状态查询：待投标、待备料、施工及验收状态供账页、地图和详情共用。
 static func road_status(world: RefCounted, order: Dictionary) -> String:
+	if order["owner"]>=0 and world.households[order["owner"]]["adults"]==0:
+		return "待承建人交接"
 	if order["owner"]<0:
 		return "待投标" if _has_stock(world) else "待备料后发包"
 	var road: Dictionary = road_site(world,order["cell"])
@@ -237,6 +239,22 @@ static func resolve_shortage(world: RefCounted, order: Dictionary, rebid: bool) 
 	order.erase("hire")
 	world.post_report("工程","道路重新招标","(%d,%d) 重新招标，预算继续预留。" % point)
 	return ""
+
+
+# 合同交接：关闭原中标记录，保留工地、材料和预算，新承建人次日重新招工。
+static func transfer_contract(world: RefCounted,cell: Array,former: int,successor: int) -> bool:
+	var order: Dictionary = order_at(world,cell)
+	if order.is_empty() or order["owner"]!=former:
+		return false
+	for entry: Dictionary in world.royal_works["tenders"]:
+		if entry["cell"]==cell and entry["owner"]==former and entry["finished"]==0:
+			entry["finished"]=-1
+			break
+	order["owner"]=successor
+	order["hire"]=Labor.blank()
+	order["hire"]["deadline"]=world.current_day()+2
+	_remember(world,successor,cell,world.current_day(),order["bid"],0)
+	return true
 
 
 # 资金保护：材料收入及未用预算都须可完整入账。
@@ -408,7 +426,7 @@ static func share_price(value: int, held: int, points: int) -> int:
 # 交易模块：用确认前的股比和市值防止过期报价，购款付给出售方。
 static func invest(world: RefCounted, id: String, points: int, expected: Dictionary) -> bool:
 	var offer: Dictionary = quote(world,id)
-	if offer.is_empty() or offer != expected or points < 1 or offer["share"]+points > MAX_SHARE:
+	if offer.is_empty() or offer != expected or world.households[offer["owner"]]["adults"]==0 or points < 1 or offer["share"]+points > MAX_SHARE:
 		return false
 	var due: int = share_price(offer["value"],offer["share"],points)
 	var family: Dictionary = world.household_economy["families"][offer["owner"]]

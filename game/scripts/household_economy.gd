@@ -100,6 +100,7 @@ static func settle(world: RefCounted) -> Dictionary:
 	var day: int = world.last_settled_day + 1
 	var families: Array = state["families"]
 	var jobs: Array[Dictionary] = []
+	world.resident_activity.clear()
 	var fishing: Dictionary = _fishing_access(world)
 	var contracts: Dictionary = Works.Labor.assigned(world)
 	var public_jobs: Dictionary = Works.Labor.public_slots(world,contracts)
@@ -113,6 +114,8 @@ static func settle(world: RefCounted) -> Dictionary:
 	var fields: Dictionary = Fields.active_fields(world) if world.capital_layout else {}
 	for offset: int in range(families.size()):
 		var index: int = (offset + day) % families.size()
+		if world.households[index]["adults"]==0 and world.households[index]["children"].is_empty():
+			continue
 		var adults: int = world.household_workers(index)
 		# 官府和军队先占用人手，轮换分摊，避免永远扣在最早登记的家庭。
 		var assigned: int = public_jobs[index]
@@ -176,7 +179,7 @@ static func settle(world: RefCounted) -> Dictionary:
 		result["hires"] += int(family["hired"])
 		var net: int = maxi(0,gross-supplies-shop_due)
 		if world.capital_layout and kind in Works.ELIGIBLE_SHOPS:
-			net -= Works.distribute(world,shop["id"],gross-supplies-shop_due)
+			net -= Works.distribute(world,shop["id"],gross-supplies-shop_due-int(job.get("shop_wages",0)))
 		var earnings: int = wage + (int(job["assigned"]) * 2) + net + int(job["workers"])
 		if world.capital_layout:
 			earnings+=supplies
@@ -191,6 +194,12 @@ static func settle(world: RefCounted) -> Dictionary:
 		family["occupation"] = _occupation(job, kind)
 		job["due"] = ceili((int(world.households[index]["adults"]) + world.households[index]["children"].size()) * 0.5)
 	_trade(world, jobs, result)
+	if world.capital_layout:
+		for job: Dictionary in jobs:
+			var owner: int = job["id"]
+			var reservations: int = int(contracts.get(owner,0))+int(builders.get(owner,0))
+			var worked: bool = reservations+int(job["assigned"])+int(job.get("wage",0))>0 or job["farm"]+job["fish"]+job["shop"]>0
+			world.resident_activity[owner]={"working":worked,"unmet":job["due"]}
 	if not world.capital_layout:
 		_private_construction(world)
 	_invest_in_buildings(world,day)
@@ -232,6 +241,8 @@ static func _hire(families: Array, jobs: Array[Dictionary], hands: Array[Diction
 				continue
 			var task: String = "shop" if shop_left>0 else ("fish" if boats_left>0 else "farm")
 			shop_left-=int(task=="shop")
+			if task=="shop":
+				buyer["shop_wages"]=int(buyer.get("shop_wages",0))+2
 			buyer[task]+=1
 			boats_left-=int(task=="fish")
 			worker["workers"]-=1
@@ -285,7 +296,8 @@ static func _trade(world: RefCounted, jobs: Array[Dictionary], result: Dictionar
 		world.market_price=price
 		world.market_volume=volume
 		_restock_shops(world, jobs, suppliers, next, price)
-		world.pantry.clear()
+		for job: Dictionary in jobs:
+			world.pantry.erase(str(job["id"]))
 	for job: Dictionary in suppliers:
 		var remain: int = job["grain"]
 		if world.capital_layout and remain>0:
@@ -368,8 +380,12 @@ static func _by_trade(world: RefCounted) -> Dictionary:
 	var result: Dictionary = {}
 	var property: Dictionary = world.household_economy["property"]
 	for building: Dictionary in world.buildings:
-		if building["state"] == "ready" and building["def_id"] in SHOPS and property.has(building["id"]):
-			result[property[building["id"]]] = building
+		if building["state"] != "ready" or building["def_id"] not in SHOPS or not property.has(building["id"]):
+			continue
+		var owner: int = property[building["id"]]
+		var household: Dictionary = world.households[owner]
+		if household["adults"]>0 or not household["children"].is_empty():
+			result[owner]=building
 	return result
 
 

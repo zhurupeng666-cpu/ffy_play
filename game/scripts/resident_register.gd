@@ -59,13 +59,15 @@ static func assign_homes(world: RefCounted) -> void:
 	var entries: Array = world.resident_register
 	for owner: int in range(entries.size()):
 		var entry: Dictionary = entries[owner]
-		if homes.has(owner):
+		if entry["people"].is_empty():
+			entry["address"]=""
+		elif homes.has(owner):
 			entry["address"]=homes[owner]
 			if remaining.has(entry["address"]):
 				remaining[entry["address"]] -= entry["people"].size()
 	# 已入住的完整家庭优先留在原址，空屋随后分配。
 	for index: int in range(entries.size()):
-		if homes.has(index):
+		if homes.has(index) or entries[index]["people"].is_empty():
 			continue
 		var entry: Dictionary = entries[index]
 		var address: String = entry["address"]
@@ -73,7 +75,7 @@ static func assign_homes(world: RefCounted) -> void:
 			remaining[address] -= entry["people"].size()
 			homes[index]=address
 	for index: int in range(entries.size()):
-		if homes.has(index):
+		if homes.has(index) or entries[index]["people"].is_empty():
 			continue
 		var entry: Dictionary = entries[index]
 		entry["address"] = ""
@@ -163,7 +165,7 @@ static func identity(world: RefCounted,house: int,person: int) -> String:
 				retired-=1
 		if retired>0:
 			return "户主 · 退休" if person==0 else "退休家属"
-	if person==0:
+	if not world.resident_register[house]["people"].slice(0,person).any(func(member:Dictionary)->bool: return member["majority"]<=world.current_day()):
 		if world.household_economy.get("civil")==house:
 			return "户主 · 税务官"
 		if world.household_economy.get("general")==house:

@@ -88,6 +88,147 @@ func _check_retirement() -> void:
 	_check(saved!=null and saved.workforce_capacity()==capacity-1,"退休档未恢复劳力")
 
 
+# 继承验收：户主离世不抹掉房号和历史，最后一位成员离世则挂起产权。
+func _check_succession() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,43134)
+	State.Register.sync_people(world)
+	var former: Dictionary = world.resident_register[0]["people"][0]
+	var heir: Dictionary = world.resident_register[0]["people"][1]
+	var heir_name: String = heir["name"]
+	former["majority"]=2-(92-18)*120
+	var shop: String = State.DistrictMarket.found(world,Vector2i(16,12),State.Catalog.INN)
+	var families: Array = world.household_economy["families"]
+	world.household_economy["property"][shop]=0
+	world.royal_works["shares"][shop]=35
+	world.royal_works["profits"][shop]=[24]
+	world.shop_stock[shop]={"grain":2,"cost":2}
+	world.paused=false
+	Clock.new(world).advance(State.DAY_TICKS)
+	_check(world.population==29 and world.household_name(0)==heir_name+"家" and world.household_economy["property"][shop]==0,"户主离世后户号、继承人或产业未保留")
+	_check(world.population_report["exits"]==1 and State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))!=null,"人口减少后当日账无法恢复")
+	# 在隔离样本中确认迁出意向；维持无工作且现金不足直到复核。
+	var day: int = world.current_day()
+	world.resident_exits["0"]["streak"]=6
+	world.resident_exits["0"]["notice"]=day
+	world.resident_register[0]["address"]=""
+	families[0]["cash"]=0
+	for elapsed: int in range(3):
+		world.tick+=State.DAY_TICKS
+		world.last_settled_day+=1
+		world.resident_activity[0]={"working":false,"unmet":0}
+		State.Lifecycle.advance_exits(world)
+	_check(world.resident_exits["0"]["closed"]=="迁出" and world.households[0]["children"].is_empty() and world.resident_register[0]["people"].is_empty(),"整户迁出未封存原户资料")
+	world.royal_works["profits"][shop]=[24]
+	world.shop_stock[shop]={"grain":2,"cost":2}
+	var queue: Array[Dictionary] = State.Succession.pending(world)
+	_check(queue.size()==1 and queue[0]["stake"]==65,"产权清单未按原户民间股份列示")
+	if queue.is_empty():
+		return
+	var transfer: Dictionary = queue[0]
+	var fee: int = transfer["value"]
+	_check(not State.Succession.approve(world,transfer,1).is_empty(),"资金不足仍获准产权交接")
+	var before: int = families[0]["cash"]
+	families[1]["cash"]=fee+7
+	var main: Control = load("res://scenes/world_prototype.tscn").instantiate()
+	main.store_path_override=ProjectSettings.globalize_path("res://local_data/tests/succession_%d.db" % Time.get_ticks_usec())
+	root.add_child(main)
+	main.world=world
+	main._refresh()
+	main._open_memorial_window()
+	main.memorial_filter.select(main.memorial_filter.item_count-1)
+	main._populate_memorial()
+	_check(main.transfer_actions.visible and main.memorial_detail.text.contains("65%"),"产权交接未接入奏章")
+	for option: int in range(main.transfer_receiver.item_count):
+		if main.transfer_receiver.get_item_id(option)==1:
+			main.transfer_receiver.select(option)
+			main._approve_succession()
+			break
+	var path: String = main.store_path_override
+	main.free()
+	DirAccess.remove_absolute(path)
+	_check(families[0]["cash"]==before+fee and families[1]["cash"]==7 and world.household_economy["property"][shop]==1,"成交价未从买家转入原户清算账")
+	_check(world.royal_works["shares"][shop]==35 and world.royal_works["profits"][shop]==[24] and world.shop_stock[shop]=={"grain":2,"cost":2},"商铺交接丢失股份、利润或存料")
+	_check(not State.Succession.approve(world,transfer,1).is_empty() and State.Succession.pending(world).is_empty(),"重复审批仍能成交")
+
+
+# 托管验收：幼年继承人保留在籍房号，成年时接任并恢复劳力。
+func _check_child_heir() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,32115)
+	State.Register.sync_people(world)
+	var people: Array = world.resident_register[0]["people"]
+	for index: int in range(2):
+		people[index]["majority"]=2-(92-18)*120
+	var child: Dictionary = people[2]
+	var date: int = child["majority"]
+	var name: String = child["name"]
+	world.paused=false
+	Clock.new(world).advance(State.DAY_TICKS)
+	_check(world.households[0]["adults"]==0 and world.household_name(0)==name+"家" and world.resident_register[0]["address"]!="","未成年继承人丢失户籍或住所")
+	_check(State.Succession.pending(world).is_empty() and world.chancery["items"].any(func(row:Dictionary)->bool: return row["title"]=="未成年户产托管"),"未成年户产进入转卖队列")
+	Clock.new(world).advance((date-world.current_day())*State.DAY_TICKS)
+	_check(world.household_workers(0)==1 and world.household_name(0)==name+"家" and world.chancery["items"].any(func(row:Dictionary)->bool: return row["title"]=="继承人成年"),"未成年继承人成年后没有接任")
+
+
+# 工程交接验收：即使工地临近完工，空户不可结款；承建人变更不改进度和备料。
+func _check_contract_transfer() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,71342)
+	var families: Array = world.household_economy["families"]
+	for family: Dictionary in families:
+		family["cash"]=420
+	_check(State.Works.publish(world,Vector2i(13,12))["ok"],"道路交接测试未能发包")
+	world.paused=false
+	Clock.new(world).advance(State.DAY_TICKS+25)
+	var order: Dictionary = world.royal_works["roads"][0]
+	var work: Dictionary = State.Works.road_site(world,order["cell"])
+	var owner: int = order["owner"]
+	var buyer: int = (owner+1)%families.size()
+	var progress: int = work["work_done"]
+	var stock: bool = order["stock"]
+	world.resident_exits[str(owner)]={"closed":"迁出","day":world.current_day()}
+	world.households[owner]["adults"]=0
+	var found: Array[Dictionary] = State.Succession.pending(world).filter(func(row:Dictionary)->bool: return row["kind"]=="contract")
+	_check(found.size()==1 and State.Works.road_status(world,order)=="待承建人交接","原承建人离开后未冻结工程")
+	if found.is_empty():
+		return
+	_check(State.Succession.approve(world,found[0],buyer).is_empty() and order["owner"]==buyer,"承建合同交接失败")
+	_check(work["work_done"]==progress and order["stock"]==stock and order["hire"]["crew"].is_empty(),"道路交接损失工程进度、材料或误沿用原工班")
+	var history: Array = world.royal_works["tenders"]
+	_check(history[-2]["finished"]==-1 and history[-1]["owner"]==buyer and history[-1]["finished"]==0,"工程清算未保留各户中标历史")
+
+
+# 迁出日验收：从奏报前到迁出后实际日结，验证档案和上日账跨过低于30人的边界。
+func _check_migration_exit() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,55513)
+	State.Register.sync_people(world)
+	world.resources["food"]=0
+	var population: int = world.population
+	world.paused=false
+	Clock.new(world).advance(6*State.DAY_TICKS)
+	_check(world.resident_exits.values().any(func(entry:Dictionary)->bool: return entry["notice"]>0),"连续缺粮没有发出迁出意向")
+	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
+	_check(replay!=null,"迁出意向存档无法恢复")
+	if replay==null:
+		return
+	var saved_food: RefCounted = State.from_snapshot(world.snapshot())
+	saved_food.resources["food"]=500
+	for family: Dictionary in saved_food.household_economy["families"]:
+		family["cash"]=100
+	Clock.new(saved_food).advance(State.DAY_TICKS)
+	_check(saved_food.resident_exits.values().all(func(entry:Dictionary)->bool: return entry["notice"]==0),"口粮和生计改善后未撤回迁出")
+	Clock.new(world).advance(3*State.DAY_TICKS)
+	Clock.new(replay).advance(3*State.DAY_TICKS)
+	_check(world.population<population and world.population_report["exits"]>0,"迁出复核未办理")
+	_check(world.snapshot()==replay.snapshot() and State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))!=null,"迁出日重放或低于30人存档失败")
+
+
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
 func _check_estate(store: RefCounted) -> void:
 	var world: RefCounted = State.new()
@@ -132,6 +273,10 @@ func _run() -> void:
 		return
 	_check_families(store)
 	_check_retirement()
+	_check_succession()
+	_check_child_heir()
+	_check_contract_transfer()
+	_check_migration_exit()
 	_check_estate(store)
 	store.close_store()
 	DirAccess.remove_absolute(path)
