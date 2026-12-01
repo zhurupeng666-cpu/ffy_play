@@ -20,6 +20,7 @@ const FoodLedger = preload("res://scripts/food_ledger.gd")
 const Placement = preload("res://scripts/placement_validator.gd")
 const Population = preload("res://scripts/population_service.gd")
 const Lifecycle = preload("res://scripts/resident_lifecycle.gd")
+const Growth = preload("res://scripts/resident_growth.gd")
 const Succession = preload("res://scripts/estate_succession.gd")
 const DistrictMarket = preload("res://scripts/district_market.gd")
 const Capital = preload("res://scripts/capital_layout.gd")
@@ -47,6 +48,7 @@ var completed_road_shifts: Dictionary = {}
 var royal_works: Dictionary = Works.initial()
 var chancery: Dictionary = Book.initial()
 var resident_register: Array = []
+var next_resident_id: int = 1
 var households: Array = Population.initial(Population.START_POPULATION, Population.START_CHILDREN, 1)
 var population_report: Dictionary = {}
 var retired_residents: Dictionary = {}
@@ -267,7 +269,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 42
+		data["version"] = 43
+		data["next_resident_id"] = next_resident_id
 		data["resident_exits"] = resident_exits.duplicate(true)
 		data["retired_residents"] = retired_residents.duplicate()
 		data["shop_stock"] = shop_stock.duplicate(true)
@@ -290,7 +293,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], 0 if int(data["version"])>=42 else Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -463,13 +466,18 @@ static func from_snapshot(data: Variant) -> RefCounted:
 		return null
 	if state.capital_layout:
 		if version >= 31:
-			if not Register.restore(state,data.get("resident_register")):
+			if not Register.restore(state,data.get("resident_register"),version>=43):
 				return null
 		else:
 			Register.spread_manors(state)
 			Register.sync_people(state)
-		if version>=42 and not Lifecycle.restore_exits(state,data.get("resident_exits")):
+		if version>=42 and not Lifecycle.restore_exits(state,data.get("resident_exits"),version>=43):
 			return null
+		if version>=43:
+			if not Growth.validate_ids(state,data.get("next_resident_id")):
+				return null
+		else:
+			Growth.fill(state)
 		if version>=41 and not Lifecycle.restore_retired(state,data.get("retired_residents")):
 			return null
 		Register.assign_homes(state)

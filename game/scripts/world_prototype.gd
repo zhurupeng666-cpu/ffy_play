@@ -1519,6 +1519,9 @@ func _show_resident_row(row: int) -> void:
 		"", "[b]家庭成员 · %d人[/b]" % entry["people"].size()]
 	for p: int in range(entry["people"].size()):
 		details.append(Register.member_line(world,i,p))
+		details.append(State.Growth.display(entry["people"][p]["profile"]))
+		for event: String in entry["people"][p]["profile"]["milestones"]:
+			details.append("  "+event)
 	var archive: Dictionary = world.resident_exits.get(str(i),{})
 	if not archive.get("closed","").is_empty():
 		details[1]="原址："+_address_text(archive["address"])
@@ -1529,6 +1532,7 @@ func _show_resident_row(row: int) -> void:
 		details.append("户产托管 · 待在籍成员成年接任。")
 	for former: Dictionary in archive.get("people",[]):
 		details.append("%s · 第 %d 日%s" % [former["name"],former["day"],former["reason"]])
+		details.append(State.Growth.display(former["profile"]))
 	details.append_array(["","[b]田宅与资产[/b]","田产 %d亩　渔船 %d艘　现金 %d金" % [asset["land"],asset["boats"],asset["cash"]],
 		"资产估值 %d金　上日净收入 %+d金　雇工 %d人" % [worth,asset["income"],asset["hired"]],
 		"家中存粮 %d" % world.pantry.get(str(i),0),

@@ -86,7 +86,7 @@ static func advance_exits(world: RefCounted) -> int:
 			var risk: int = 100 if years>=92 else (years-74)*4
 			if posmod(hash(Vector3i(seed+index,int(person["majority"]),day)+Vector3i(0,person_index,0)),100)>=risk:
 				continue
-			entry["people"].append({"name":person["name"],"majority":person["majority"],"day":day,"reason":"离世"})
+			entry["people"].append({"name":person["name"],"majority":person["majority"],"day":day,"reason":"离世","profile":person["profile"]})
 			removed_head=removed_head or person["name"]+"家"==owner_before
 			people.remove_at(person_index)
 			family["adults"]-=1
@@ -115,7 +115,7 @@ static func advance_exits(world: RefCounted) -> int:
 				elif entry["notice"]>0 and day>=int(entry["notice"])+3 and world.population-world.dependents-int(family["adults"])>=military:
 					var moved: int = people.size()
 					for person: Dictionary in people:
-						entry["people"].append({"name":person["name"],"majority":person["majority"],"day":day,"reason":"迁出"})
+						entry["people"].append({"name":person["name"],"majority":person["majority"],"day":day,"reason":"迁出","profile":person["profile"]})
 					world.population-=moved
 					world.dependents-=family["children"].size()
 					family["adults"]=0
@@ -174,7 +174,7 @@ static func _vacate_office(world: RefCounted,index: int) -> void:
 
 
 # 退出档案校验：空户必须有历史记录，离世和迁出日期不得晚于当前日。
-static func restore_exits(world: RefCounted,raw: Variant) -> bool:
+static func restore_exits(world: RefCounted,raw: Variant,profiles: bool = false) -> bool:
 	if not raw is Dictionary or raw.size()>world.households.size():
 		return false
 	var day: int = world.current_day()
@@ -193,11 +193,17 @@ static func restore_exits(world: RefCounted,raw: Variant) -> bool:
 			return false
 		var history: Array = []
 		for member: Variant in entry["people"]:
-			if not member is Dictionary or member.size()!=4 or member.get("reason") not in ["离世","迁出"] or not member.get("name") is String or member["name"].is_empty() or member["name"].length()>12:
+			if not member is Dictionary or member.size() not in ([5] if profiles else [4,5]) or member.get("reason") not in ["离世","迁出"] or not member.get("name") is String or member["name"].is_empty() or member["name"].length()>12:
 				return false
 			if not Register._whole(member.get("majority"),-12000000,day+120) or not Register._whole(member.get("day"),1,day):
 				return false
-			history.append({"name":member["name"],"majority":int(member["majority"]),"day":int(member["day"]),"reason":member["reason"]})
+			var normalized: Dictionary = {"name":member["name"],"majority":int(member["majority"]),"day":int(member["day"]),"reason":member["reason"]}
+			if profiles:
+				var profile: Dictionary = world.Growth.normalize(member.get("profile"),day)
+				if profile.is_empty():
+					return false
+				normalized["profile"]=profile
+			history.append(normalized)
 		world.resident_exits[key]={"streak":int(entry["streak"]),"notice":int(entry["notice"]),"closed":entry["closed"],"day":int(entry["day"]),"people":history,"name":entry["name"],"address":entry["address"]}
 	for index: int in range(world.households.size()):
 		if world.resident_register[index]["people"].is_empty() and not world.resident_exits.has(str(index)):

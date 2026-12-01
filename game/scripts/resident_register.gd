@@ -1,6 +1,8 @@
 ## 文件用途：为已有家庭登记稳定人员姓名、年龄、住址和实际赋税，不重复创建人口。
 extends RefCounted
 
+const Growth = preload("res://scripts/resident_growth.gd")
+
 const SURNAMES = ["陈","林","徐","沈","顾","周","许","赵","韩","宋","郑","庄","裴","江","叶","陆"]
 const NAMES = ["明远","春禾","景安","云岫","成礼","玉兰","庭竹","若水","秀宁","守义","长乐","素琴","望舒","小满","清和","子正","云舟","文成","知秋"]
 const START_HOUSING: int = 30
@@ -24,10 +26,10 @@ static func sync_people(world: RefCounted) -> void:
 				child_dates.erase(person["majority"])
 		while adult_count < family["adults"]:
 			var age: int = 19 + posmod(hash(Vector2i(index,adult_count)),36)
-			people.append({"majority":day - (age-18)*120,"name":_name(index,people.size())})
+			people.append({"majority":day - (age-18)*120,"name":_name(index,people.size()),"profile":Growth.create(world,true)})
 			adult_count += 1
 		for date: int in child_dates:
-			people.append({"majority":date,"name":_name(index,people.size())})
+			people.append({"majority":date,"name":_name(index,people.size()),"profile":Growth.create(world,false)})
 
 
 # 名称模块：给同户成员相同姓氏，名和字序在登记时固定。
@@ -183,7 +185,7 @@ static func member_line(world: RefCounted,house: int,person: int) -> String:
 
 
 # 恢复模块：人口数量、姓名、成年日期、住宅与实际税额必须可核对。
-static func restore(world: RefCounted,raw: Variant) -> bool:
+static func restore(world: RefCounted,raw: Variant,profiles: bool = false) -> bool:
 	if not raw is Array or raw.size()!=world.households.size():
 		return false
 	var valid_addresses: Dictionary = {"building_000001":true,"":true}
@@ -207,12 +209,18 @@ static func restore(world: RefCounted,raw: Variant) -> bool:
 			entry[key]=int(number)
 		var dates: Array = []
 		for person: Variant in info["people"]:
-			if not person is Dictionary or person.size()!=2 or not person.get("name") is String or person["name"].is_empty() or person["name"].length()>12 or not _whole(person.get("majority"),-12000000,day+120):
+			if not person is Dictionary or person.size() not in ([3] if profiles else [2,3]) or not person.get("name") is String or person["name"].is_empty() or person["name"].length()>12 or not _whole(person.get("majority"),-12000000,day+120):
 				return false
 			var born: int = int(person["majority"])
 			if born>day:
 				dates.append(born)
-			entry["people"].append({"name":person["name"],"majority":born})
+			var normalized: Dictionary = {"name":person["name"],"majority":born}
+			if profiles:
+				var profile: Dictionary = Growth.normalize(person.get("profile"),day)
+				if profile.is_empty():
+					return false
+				normalized["profile"]=profile
+			entry["people"].append(normalized)
 		dates.sort()
 		if dates!=family["children"]:
 			return false

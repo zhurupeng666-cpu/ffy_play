@@ -139,11 +139,15 @@ static func settle(world: RefCounted) -> Dictionary:
 		job["fish"] = mini(job["workers"] - job["shop"], int(family["boats"]) * 2)
 		job["farm"] = mini(job["workers"] - job["fish"] - job["shop"], ceili(int(job["land"]) / 5.0))
 		job["workers"] -= int(job["farm"]) + int(job["fish"]) + int(job["shop"])
+		if world.capital_layout:
+			job["own_tasks"]={"shop":job["shop"],"fish":job["fish"],"farm":job["farm"]}
 	var hands: Array[Dictionary] = []
 	for job: Dictionary in jobs:
 		if job["workers"] > 0:
 			hands.append(job)
 	_hire(families, jobs, hands)
+	if world.capital_layout:
+		world.Growth.assign(world,jobs,contracts,builders,day)
 	var result: Dictionary = {"day": day, "harvest": 0, "fish": 0, "tax_grain": 0, "fish_levy": 0, "shop_tax": 0, "relief": 0, "hires": 0}
 	var season: int = 58 + _roll(state["seed"], day, 0, 11, 64)
 	if _roll(state["seed"], day, 0, 19, 100) < 8:
@@ -155,8 +159,12 @@ static func settle(world: RefCounted) -> Dictionary:
 		var wage: int = job.get("wage", 0)
 		var cultivated: int = mini(job["land"], job["farm"] * 5)
 		var yield_percent: int = season + _roll(state["seed"], day, index, 12, 39)
+		if world.capital_layout:
+			yield_percent=roundi(yield_percent*world.Growth.efficiency(job,"farm"))
 		job["grain"] = Fields.harvest(world,index,cultivated,yield_percent,fields) if world.capital_layout else floori(cultivated * 1.4 * yield_percent / 100.0)
 		job["catch"] = job["fish"] * (3 + _roll(state["seed"], day, index, 13, 5))
+		if world.capital_layout:
+			job["catch"]=roundi(job["catch"]*world.Growth.efficiency(job,"fish"))
 		result["harvest"] += job["grain"]
 		result["fish"] += job["catch"]
 		var rate: int = LAND_RATES[world.tax_policy]
@@ -168,6 +176,8 @@ static func settle(world: RefCounted) -> Dictionary:
 		var shop: Dictionary = shops.get(index,{})
 		var kind: String = shop.get("def_id","")
 		var gross: int = job["shop"] * (4 + stall_demand + _roll(state["seed"], day, index, 14, 7))
+		if world.capital_layout:
+			gross=roundi(gross*world.Growth.efficiency(job,"shop"))
 		var supplies: int = _consume_shop_stock(world,job.get("shop_id",""),job["shop"]) if world.capital_layout else int(job["shop"]) * 3
 		var shop_due: int = roundi(gross * (SHOP_RATES[world.tax_policy] + tax_bonus(world)) / 100.0)
 		result["shop_tax"] += shop_due
@@ -195,6 +205,7 @@ static func settle(world: RefCounted) -> Dictionary:
 		job["due"] = ceili((int(world.households[index]["adults"]) + world.households[index]["children"].size()) * 0.5)
 	_trade(world, jobs, result)
 	if world.capital_layout:
+		world.Growth.develop(world,jobs,day)
 		for job: Dictionary in jobs:
 			var owner: int = job["id"]
 			var reservations: int = int(contracts.get(owner,0))+int(builders.get(owner,0))
@@ -246,6 +257,15 @@ static func _hire(families: Array, jobs: Array[Dictionary], hands: Array[Diction
 			buyer[task]+=1
 			boats_left-=int(task=="fish")
 			worker["workers"]-=1
+			if buyer.has("own_tasks"):
+				var work: Dictionary = worker.get("hired_tasks",{})
+				work[task]=int(work.get(task,0))+1
+				worker["hired_tasks"]=work
+				var links: Dictionary = buyer.get("employs",{})
+				var team: Array = links.get(task,[])
+				team.append(worker["id"])
+				links[task]=team
+				buyer["employs"]=links
 			worker["wage"]=int(worker.get("wage",0))+2
 			owner["cash"]-=2
 			owner["income"]-=2

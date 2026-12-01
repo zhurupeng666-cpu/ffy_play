@@ -229,6 +229,50 @@ func _check_migration_exit() -> void:
 	_check(world.snapshot()==replay.snapshot() and State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))!=null,"迁出日重放或低于30人存档失败")
 
 
+# 成长验收：独立潜力、有限培养账、真实岗位及读档重放共同核对。
+func _check_personal_growth() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,52273)
+	State.Register.sync_people(world)
+	var people: Array = world.resident_register[0]["people"]
+	_check(people[0]["profile"]["id"]!=people[1]["profile"]["id"] and people[0]["profile"]["potential"]!=people[1]["profile"]["potential"],"同户成员共用潜力")
+	var legacy: Dictionary = world.snapshot()
+	legacy["version"]=42
+	legacy.erase("next_resident_id")
+	var migrated: RefCounted = State.from_snapshot(legacy)
+	_check(migrated!=null and migrated.resident_register==world.resident_register,"旧档补个人编号不稳定")
+	var families: Array = world.household_economy["families"]
+	var child: Dictionary = people[2]["profile"]
+	child["potential"][1]=100
+	var day: int = world.current_day()
+	var job: Dictionary = {"id":0,"due":0,"land":0,"teams":{}}
+	var jobs: Array[Dictionary] = [job]
+	families[0]["cash"]=42
+	State.Growth.develop(world,jobs,day)
+	_check(child["training"]==0 and families[0]["cash"]==42,"资金不足的家庭仍然扣学费")
+	families[0]["cash"]=130
+	State.Growth.develop(world,jobs,day+1)
+	_check(child["training"]==1 and child["skills"][1]>0 and families[0]["cash"]==128,"家庭资源未转为真实培养或重复扣款")
+	var low: Dictionary = child.duplicate(true)
+	low["potential"][1]=20
+	_check(State.Growth.opportunity_score(child,1,50,10)>State.Growth.opportunity_score(low,1,50,10),"同家境下潜力未影响机会竞争")
+	world.paused=false
+	Clock.new(world).advance(3*State.DAY_TICKS)
+	var grown: Dictionary = world.resident_register[0]["people"][0]["profile"]
+	_check(grown["days"]==3 and grown["work_day"]==3,"岗位成长未按人且每天只记一次")
+	var saved: Dictionary = world.snapshot()
+	var loaded: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(saved)))
+	_check(loaded!=null and loaded.snapshot()==saved,"居民潜力与履历存档不一致")
+	if loaded!=null:
+		Clock.new(world).advance(2*State.DAY_TICKS)
+		Clock.new(loaded).advance(2*State.DAY_TICKS)
+		_check(world.snapshot()==loaded.snapshot(),"读档后工作和成长没有重现")
+	var invalid: Dictionary = saved.duplicate(true)
+	invalid["resident_register"][0]["people"][1]["profile"]["id"]=invalid["resident_register"][0]["people"][0]["profile"]["id"]
+	_check(State.from_snapshot(invalid)==null,"存档接受重复个人编号")
+
+
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
 func _check_estate(store: RefCounted) -> void:
 	var world: RefCounted = State.new()
@@ -273,6 +317,7 @@ func _run() -> void:
 		return
 	_check_families(store)
 	_check_retirement()
+	_check_personal_growth()
 	_check_succession()
 	_check_child_heir()
 	_check_contract_transfer()
