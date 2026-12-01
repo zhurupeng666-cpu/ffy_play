@@ -113,7 +113,7 @@ static func settle(world: RefCounted) -> Dictionary:
 	var fields: Dictionary = Fields.active_fields(world) if world.capital_layout else {}
 	for offset: int in range(families.size()):
 		var index: int = (offset + day) % families.size()
-		var adults: int = world.households[index]["adults"]
+		var adults: int = world.household_workers(index)
 		# 官府和军队先占用人手，轮换分摊，避免永远扣在最早登记的家庭。
 		var assigned: int = public_jobs[index]
 		adults-=int(contracts.get(index,0))+int(builders.get(index,0))
@@ -131,6 +131,8 @@ static func settle(world: RefCounted) -> Dictionary:
 			job["shop_id"] = shop_id
 			var capacity: int = int(stock.get(shop_id,{}).get("grain",0)) if world.capital_layout else 2
 			job["shop"] = mini(job["workers"], mini(2,capacity))
+			if world.capital_layout:
+				job["shop_target"] = mini(2,capacity)
 		job["fish"] = mini(job["workers"] - job["shop"], int(family["boats"]) * 2)
 		job["farm"] = mini(job["workers"] - job["fish"] - job["shop"], ceili(int(job["land"]) / 5.0))
 		job["workers"] -= int(job["farm"]) + int(job["fish"]) + int(job["shop"])
@@ -220,14 +222,16 @@ static func _hire(families: Array, jobs: Array[Dictionary], hands: Array[Diction
 		var owner: Dictionary = families[buyer["id"]]
 		var boats_left: int = maxi(0,int(owner["boats"])*2-int(buyer["fish"]))
 		var acres_left: int = maxi(0,ceili(int(buyer["land"])/5.0)-int(buyer["farm"]))
-		var vacancies: int = mini(4,boats_left+acres_left)
+		var shop_left: int = int(buyer.get("shop_target",0))-int(buyer.get("shop",0))
+		var vacancies: int = mini(4,boats_left+acres_left+shop_left)
 		var cursor: int = available
 		while cursor<hands.size() and vacancies>0 and owner["cash"]>=8:
 			var worker: Dictionary = hands[cursor]
 			if worker["workers"]<=0 or worker["id"]==buyer["id"]:
 				cursor+=1
 				continue
-			var task: String = "fish" if boats_left>0 else "farm"
+			var task: String = "shop" if shop_left>0 else ("fish" if boats_left>0 else "farm")
+			shop_left-=int(task=="shop")
 			buyer[task]+=1
 			boats_left-=int(task=="fish")
 			worker["workers"]-=1
@@ -443,7 +447,7 @@ static func _invest_in_buildings(world: RefCounted, day: int) -> void:
 	for offset: int in range(families.size()):
 		var owner: int = (day + offset) % families.size()
 		var family: Dictionary = families[owner]
-		if world.households[owner]["adults"] < 1 or family["cash"] < 130 or _roll(state["seed"], day, owner, 16, 100) >= 25:
+		if world.household_workers(owner) < 1 or family["cash"] < 130 or _roll(state["seed"], day, owner, 16, 100) >= 25:
 			continue
 		var kind: String = ""
 		var price: int = 95

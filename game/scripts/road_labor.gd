@@ -40,7 +40,7 @@ static func public_slots(world: RefCounted, contracted: Dictionary) -> Dictionar
 	var left: int = world.public_worker_count()
 	for step: int in range(world.households.size()):
 		var owner: int = (world.current_day()+step)%world.households.size()
-		var size: int = mini(maxi(0,left),world.households[owner]["adults"]-int(contracted.get(owner,0)))
+		var size: int = mini(maxi(0,left),world.household_workers(owner)-int(contracted.get(owner,0)))
 		distribution[owner]=size
 		left-=size
 	return distribution
@@ -107,7 +107,7 @@ static func _match(world: RefCounted, order: Dictionary) -> void:
 		var preference: int = 2+int(household["land"]>=5)+int(household["boats"]>0)+posmod(hash(Vector2i(owner,day)),2)
 		if wage<preference:
 			continue
-		var spare: int = world.households[owner]["adults"]-int(active.get(owner,0))-int(public[owner])-int(private.get(owner,0))
+		var spare: int = world.household_workers(owner)-int(active.get(owner,0))-int(public[owner])-int(private.get(owner,0))
 		var chosen: int = mini(available,spare)
 		if chosen>0:
 			terms["crew"][str(owner)]=chosen

@@ -155,6 +155,14 @@ static func identity(world: RefCounted,house: int,person: int) -> String:
 	var record: Dictionary = world.resident_register[house]["people"][person]
 	if record["majority"]>world.current_day():
 		return "未成年"
+	var retired: int = int(world.retired_residents.get(str(house),0))
+	if retired>0 and age(record,world.current_day())>=65:
+		var people: Array = world.resident_register[house]["people"]
+		for p: int in range(person):
+			if age(people[p],world.current_day())>=65:
+				retired-=1
+		if retired>0:
+			return "户主 · 退休" if person==0 else "退休家属"
 	if person==0:
 		if world.household_economy.get("civil")==house:
 			return "户主 · 税务官"

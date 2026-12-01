@@ -67,7 +67,7 @@ static func settle(world: RefCounted) -> void:
 		var start: int = int(settled / float(BIRTH_PERIOD) - 1.0) % maxi(1, size)
 		for offset: int in range(size):
 			var family: Dictionary = world.households[(start + offset) % size]
-			if int(family["adults"]) >= 2 and family["children"].size() < 2:
+			if world.household_workers((start + offset) % size) >= 2 and family["children"].size() < 2:
 				family["children"].append(new_day + CHILD_GROWTH_DAYS)
 				world.population += 1
 				world.dependents += 1

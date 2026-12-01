@@ -70,6 +70,24 @@ func _check_families(store: RefCounted) -> void:
 	_check(loaded.current_day() == 25 and loaded.workforce_capacity() == before_adult + 1, "出生儿童没有转为劳动力")
 
 
+# 退休验收：跨过生日的那次日结保留居民与口粮，只减少次日可用劳力。
+func _check_retirement() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,12345)
+	State.Register.sync_people(world)
+	var person: Dictionary = world.resident_register[0]["people"][0]
+	person["majority"]=2-(65-18)*120
+	var name: String = person["name"]
+	var capacity: int = world.workforce_capacity()
+	world.paused=false
+	Clock.new(world).advance(State.DAY_TICKS)
+	_check(world.population==30 and world.workforce_capacity()==capacity-1 and world.household_workers(0)==1,"退休未正确扣除劳力")
+	_check(world.resident_register[0]["people"][0]["name"]==name and State.Register.identity(world,0,0).contains("退休"),"退休后在籍身份未保留")
+	var saved: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
+	_check(saved!=null and saved.workforce_capacity()==capacity-1,"退休档未恢复劳力")
+
+
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
 func _check_estate(store: RefCounted) -> void:
 	var world: RefCounted = State.new()
@@ -113,6 +131,7 @@ func _run() -> void:
 		quit(1)
 		return
 	_check_families(store)
+	_check_retirement()
 	_check_estate(store)
 	store.close_store()
 	DirAccess.remove_absolute(path)

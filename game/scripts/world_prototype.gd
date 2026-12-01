@@ -2123,7 +2123,7 @@ func _refresh_population() -> void:
 	var block: String = Population.growth_block(world, Population.MIGRANT_SIZE)
 	population_hint.text = "下次移民检查在第%d日结算。%s" % [next_check, "目前符合条件" if block.is_empty() else block]
 	var report: Dictionary = world.population_report
-	population_event.text = "上次日结：迁入%d · 出生%d · 成年%d" % [report.get("joined", 0), report.get("born", 0), report.get("matured", 0)]
+	population_event.text = "上次日结：迁入%d · 出生%d · 成年%d｜在册退休%d" % [report.get("joined", 0), report.get("born", 0), report.get("matured", 0), world.population-world.dependents-world.workforce_capacity()]
 	population_event.visible = not report.is_empty()
 	var signature: String = JSON.stringify([world.households, world.household_economy, world.legions])
 	if signature == household_signature:
