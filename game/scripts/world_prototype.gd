@@ -63,6 +63,9 @@ var memorial_filter: OptionButton
 var memorial_list: ItemList
 var memorial_detail: RichTextLabel
 var memorial_actions: HBoxContainer
+var memorial_batch: ConfirmationDialog
+var memorial_batch_button: Button
+var memorial_batch_items: Array[Dictionary] = []
 var memorial_signature: int = -1
 var field_card: Label
 var invest_button: Button
@@ -1144,7 +1147,7 @@ func _build_memorial_window() -> void:
 	frame.add_child(layout)
 	memorial_filter=OptionButton.new()
 	layout.add_child(memorial_filter)
-	for section: String in ["待批","全部奏报"]+State.Book.SECTIONS:
+	for section: String in ["待批","全部奏报"]+State.Book.SECTIONS+["需关注"]:
 		memorial_filter.add_item(section)
 	memorial_filter.item_selected.connect(func(_index: int)->void: _populate_memorial())
 	var split := HSplitContainer.new()
@@ -1170,6 +1173,13 @@ func _build_memorial_window() -> void:
 	reading.add_child(memorial_actions)
 	_button(memorial_actions,"准予开垦",_rule_memorial.bind(true))
 	_button(memorial_actions,"驳回",_rule_memorial.bind(false))
+	memorial_batch_button=_button(memorial_actions,"批复民居与垦荒",_review_memorial_batch)
+	memorial_batch=ConfirmationDialog.new()
+	memorial_batch.title="批复普通民建"
+	memorial_batch.transient=true
+	memorial_batch.exclusive=true
+	memorial_window.add_child(memorial_batch)
+	memorial_batch.confirmed.connect(_apply_memorial_batch)
 
 
 # 打开奏章：优先定位有待批的队列，否则打开最近奏报。
@@ -1212,7 +1222,11 @@ func _populate_memorial() -> void:
 	var choice: int = 0
 	for i: int in range(items.size()-1,-1,-1):
 		var item: Dictionary = items[i]
-		if memorial_filter.selected>=2 and item["group"]!=memorial_filter.get_item_text(memorial_filter.selected):
+		var section: String = memorial_filter.get_item_text(memorial_filter.selected)
+		if section=="需关注":
+			if item["title"] not in ["道路招工逾期","粮仓告急","军需欠拨","建造申请到期","垦荒申请到期"]:
+				continue
+		elif memorial_filter.selected>=2 and item["group"]!=section:
 			continue
 		var label: String = _permit_title(item) if item.has("kind") else (world.household_name(item["owner"])+"呈请垦荒" if memorial_filter.selected==0 else item["title"])
 		var row: int = memorial_list.add_item("第%d日 · %s" % [item["day"],label])
@@ -1227,6 +1241,47 @@ func _populate_memorial() -> void:
 		_read_memorial(choice)
 
 
+# 批复预览：把当前普通住宅与垦荒列给领主确认，资金和地块仍逐项重验。
+func _review_memorial_batch() -> void:
+	memorial_batch_items.clear()
+	var lines: PackedStringArray = []
+	for item: Dictionary in world.chancery["claims"]+world.building_permits:
+		if item.has("kind") and (item["kind"]!="b_house" or item["owner"]<0):
+			continue
+		memorial_batch_items.append(item.duplicate(true))
+		lines.append(_permit_title(item) if item.has("kind") else "%s垦荒 %d 亩" % [world.household_name(item["owner"]),item["acres"]])
+	if lines.is_empty():
+		return
+	var abbreviated: PackedStringArray = lines.slice(0,8)
+	if lines.size()>8:
+		abbreviated.append("另有 %d 项" % (lines.size()-8))
+	memorial_batch.dialog_text="确认批准以下 %d 项普通民建？\n\n%s" % [lines.size(),"\n".join(abbreviated)]
+	memorial_batch.popup_centered(Vector2i(460,320))
+
+
+# 批复落地：失败的申请保留待批，结果在同一个奏章窗口汇总。
+func _apply_memorial_batch() -> void:
+	var passed: int = 0
+	var errors: PackedStringArray = []
+	for item: Dictionary in memorial_batch_items:
+		var reason: String
+		if item.has("kind"):
+			reason=State.Permits.rule(world,item,true)["reason"]
+		else:
+			reason=State.Rural.rule(world,item,true)
+		if reason.is_empty():
+			passed+=1
+		else:
+			errors.append(reason)
+	memorial_batch_items.clear()
+	_sync_building_view()
+	_refresh()
+	_populate_memorial()
+	memorial_detail.text="已批准 %d 项，%d 项仍待处理。" % [passed,errors.size()]
+	if not errors.is_empty():
+		memorial_detail.append_text("\n\n"+"\n".join(errors))
+
+
 # 建造奏章标题：标出呈报者、宅院名称和原始位置。
 func _permit_title(item: Dictionary) -> String:
 	var who: String = world.household_name(item["owner"]) if item["owner"]>=0 else ("街坊" if item["owner"]==-2 else "城建")
@@ -1238,6 +1293,7 @@ func _read_memorial(index: int) -> void:
 	var item: Dictionary = memorial_list.get_item_metadata(index)
 	var pending: bool = memorial_filter.selected==0
 	memorial_actions.visible=pending
+	memorial_batch_button.visible=pending and (not world.chancery["claims"].is_empty() or world.building_permits.any(func(entry:Dictionary)->bool: return entry["kind"]=="b_house" and entry["owner"]>=0))
 	memorial_actions.get_child(0).text="准予建造" if item.has("kind") else "准予开垦"
 	if pending and item.has("kind"):
 		var definition: Resource = State.Permits.Catalog.for_construction(item["kind"],item["large"])
@@ -1407,6 +1463,7 @@ func _show_resident_row(row: int) -> void:
 		details.append(Register.member_line(world,i,p))
 	details.append_array(["","[b]田宅与资产[/b]","田产 %d亩　渔船 %d艘　现金 %d金" % [asset["land"],asset["boats"],asset["cash"]],
 		"资产估值 %d金　上日净收入 %+d金　雇工 %d人" % [worth,asset["income"],asset["hired"]],
+		"家中存粮 %d" % world.pantry.get(str(i),0),
 		"","[b]上日实征[/b]","田赋 %d粮　渔税 %d粮　商税 %d金" % [entry["grain"],entry["fish"],entry["commerce"]]])
 	for record: Dictionary in world.buildings:
 		var owner: int = world.household_economy["property"].get(record["id"],world.royal_works["homes"].get(record["id"],-1))
@@ -2146,6 +2203,8 @@ func _update_appointment(_option: int) -> void:
 		world.household_name(state["civil"]) if state["civil"] >= 0 else "空缺",
 		world.household_name(state["general"]) if state["general"] >= 0 else "空缺",
 		report.get("tax_grain", 0), report.get("fish_levy", 0), report.get("shop_tax", 0), report.get("hires", 0)]
+	if world.capital_layout:
+		household_report.text+="\n民间粮市 · 每粮%d金 · 上日成交%d粮" % [world.market_price,world.market_volume]
 
 
 # 任命命令：由世界校验文武资格和军团驻地。

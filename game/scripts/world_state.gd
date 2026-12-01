@@ -37,6 +37,9 @@ var household_economy: Dictionary = {}
 var capital_layout: bool = false
 var palace_decor: Dictionary = Courts.initial()
 var building_permits: Array[Dictionary] = []
+var pantry: Dictionary = {}
+var market_price: int = 1
+var market_volume: int = 0
 var completed_road_shifts: Dictionary = {}
 var royal_works: Dictionary = Works.initial()
 var chancery: Dictionary = Book.initial()
@@ -242,7 +245,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 38
+		data["version"] = 39
+		data["local_market"]={"pantry":pantry.duplicate(),"price":market_price,"volume":market_volume}
 		data["completed_road_shifts"] = completed_road_shifts.duplicate()
 		data["building_permits"] = building_permits.duplicate(true)
 		Rural.sync_titles(self)
@@ -261,7 +265,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -388,6 +392,20 @@ static func from_snapshot(data: Variant) -> RefCounted:
 			return null
 	if version >= 27 and not HouseEconomy.restore(state, data.get("household_economy")):
 		return null
+	if version>=39:
+		var market: Variant = data.get("local_market")
+		if not market is Dictionary or market.size()!=3 or not market.get("pantry") is Dictionary or market["pantry"].size()>state.households.size():
+			return null
+		if not _valid_integer(market.get("price"),1,3) or not _valid_integer(market.get("volume"),0,1000000):
+			return null
+		state.market_price=int(market["price"])
+		state.market_volume=int(market["volume"])
+		for key: Variant in market["pantry"]:
+			if not key is String or not key.is_valid_int() or key!=str(key.to_int()) or key.to_int()<0 or key.to_int()>=state.households.size():
+				return null
+			if not _valid_integer(market["pantry"][key],1,20):
+				return null
+			state.pantry[key]=int(market["pantry"][key])
 	if version>=38:
 		var shifts: Variant = data.get("completed_road_shifts")
 		if not shifts is Dictionary or shifts.size()>state.households.size():

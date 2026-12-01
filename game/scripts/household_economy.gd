@@ -231,33 +231,54 @@ static func _hire(families: Array, jobs: Array[Dictionary], hands: Array[Diction
 			available+=1
 
 
-# 交易模块：先吃自家粮，再按每份1金币买卖本地余粮，公共仓只补当日缺口。
+# 民间粮市：住户优先吃自存粮，剩余粮随当日供求交易，未售出的粮可留到次日。
 static func _trade(world: RefCounted, jobs: Array[Dictionary], result: Dictionary) -> void:
 	var families: Array = world.household_economy["families"]
 	var suppliers: Array[Dictionary] = []
+	var supply: int = 0
+	var need: int = 0
 	for job: Dictionary in jobs:
-		var consumed: int = mini(job["grain"], job["due"])
-		job["grain"] -= consumed
-		job["due"] -= consumed
-		if job["grain"] > 0:
+		var key: String = str(job["id"])
+		if world.capital_layout:
+			job["grain"]+=int(world.pantry.get(key,0))
+		var consumed: int = mini(job["grain"],job["due"])
+		job["grain"]-=consumed
+		job["due"]-=consumed
+		need+=job["due"]
+		if job["grain"]>0:
 			suppliers.append(job)
+			supply+=job["grain"]
+	var price: int = 1
+	if world.capital_layout and need>0:
+		price=3 if supply*2<need else (2 if supply<need else 1)
 	var next: int = 0
+	var volume: int = 0
 	for job: Dictionary in jobs:
 		var buyer: Dictionary = families[job["id"]]
-		while job["due"] > 0 and buyer["cash"] > 0 and next < suppliers.size():
+		while job["due"]>0 and buyer["cash"]>=price and next<suppliers.size():
 			var supplier: Dictionary = suppliers[next]
-			var bought: int = mini(mini(job["due"], buyer["cash"]), supplier["grain"])
-			buyer["cash"] -= bought
-			buyer["income"] -= bought
-			job["due"] -= bought
-			supplier["grain"] -= bought
-			_earn(families[supplier["id"]], bought)
-			if supplier["grain"] == 0:
-				next += 1
-		result["relief"] += job["due"]
+			var bought: int = mini(mini(job["due"],int(buyer["cash"])/price),supplier["grain"])
+			var amount: int = bought*price
+			buyer["cash"]-=amount
+			buyer["income"]-=amount
+			job["due"]-=bought
+			supplier["grain"]-=bought
+			_earn(families[supplier["id"]],amount)
+			volume+=bought
+			if supplier["grain"]==0:
+				next+=1
+		result["relief"]+=job["due"]
+	if world.capital_layout:
+		world.market_price=price
+		world.market_volume=volume
+		world.pantry.clear()
 	for job: Dictionary in suppliers:
-		# 本地未售出的余粮只允许有限外销，过剩会压低收益。
-		_earn(families[job["id"]], mini(5, floori(int(job["grain"]) / 2.0)))
+		var remain: int = job["grain"]
+		if world.capital_layout and remain>0:
+			var kept: int = mini(20,remain)
+			world.pantry[str(job["id"])]=kept
+			remain-=kept
+		_earn(families[job["id"]],mini(5,floori(remain/2.0)))
 
 
 # 财务模块：规范居民现金上限并保留实际到账收入。

@@ -77,6 +77,7 @@ func _run() -> void:
 		_check(replay.snapshot() == old.snapshot(), "读档后居民随机生产不可重放")
 	_check(Legions.dissolve(old, legion["legion_id"])["ok"] and economy["general"] == -1, "解散军团后留下悬空武将")
 	_check_investment()
+	_check_local_market()
 	_check_player_view()
 	_check_royal_works()
 	_check_road_hiring()
@@ -136,6 +137,31 @@ func _check_investment() -> void:
 	_check(State.from_snapshot(world.snapshot()) != null, "长期自营后存档无法恢复")
 
 
+# 粮市验收：隔夜余粮可交易，短缺抬价，买卖双方以同一金额入账。
+func _check_local_market() -> void:
+	var world: RefCounted = State.new()
+	Economy.activate(world, 91715)
+	world.capital_layout = true
+	var families: Array = world.household_economy["families"]
+	families[0]["cash"] = 40
+	families[1]["cash"] = 40
+	var jobs: Array[Dictionary] = [{"id":0,"grain":12,"due":0},{"id":1,"grain":0,"due":1}]
+	var relief: Dictionary = {"relief":0}
+	Economy._trade(world, jobs, relief)
+	_check(world.market_price==1 and world.market_volume==1 and world.pantry=={"0":11}, "充足供给未形成有效交易和库存")
+	var snapshot: Dictionary = world.snapshot()
+	var loaded: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(snapshot)))
+	_check(loaded!=null and loaded.pantry=={"0":11} and loaded.market_price==1 and loaded.market_volume==1, "粮市和库存不能从存档恢复")
+	snapshot["version"] = 38
+	snapshot.erase("local_market")
+	var legacy: RefCounted = State.from_snapshot(snapshot)
+	_check(legacy!=null and legacy.pantry.is_empty() and legacy.market_price==1, "旧存档没有初始化粮市")
+	jobs = [{"id":0,"grain":0,"due":8},{"id":1,"grain":0,"due":8}]
+	Economy._trade(world, jobs, relief)
+	_check(world.market_price==3 and world.market_volume==3 and relief["relief"]==5 and world.pantry.is_empty(), "粮食短缺未按供需和库存结算")
+	_check(families[0]["cash"]==50 and families[1]["cash"]==30, "粮食交易金币没有在买卖双方之间守恒")
+
+
 # 正常界面验收：没有旧测试开关，默认启用户籍并显示新建造分类。
 func _check_player_view() -> void:
 	var main: Control = load("res://scenes/world_prototype.tscn").instantiate()
@@ -154,6 +180,15 @@ func _check_player_view() -> void:
 	main.clock.advance(State.DAY_TICKS)
 	main.world.paused = true
 	main._refresh()
+	var claim: Dictionary = {"owner":0,"day":1,"crop":0,"acres":4}
+	main.world.household_economy["families"][0]["cash"] = 99
+	main.world.chancery["claims"] = [claim]
+	main._open_memorial_window()
+	main._review_memorial_batch()
+	_check(main.memorial_batch.visible and main.world.chancery["claims"].has(claim), "批复未要求确认或提前消耗申请")
+	main.memorial_batch.hide()
+	main.memorial_batch.confirmed.emit()
+	_check(not main.world.chancery["claims"].has(claim) and main.memorial_detail.text.contains("已批准"), "已确认的批复没有处理垦荒申请")
 	main._save()
 	_check(main.store.load_world() != null, "正常界面的新版存档无法重读")
 	var path: String = main.store_path_override
