@@ -3,6 +3,7 @@ extends RefCounted
 
 const Grid = preload("res://scripts/isometric_grid.gd")
 const Sprites = preload("res://scripts/town_character_art.gd")
+const Education = preload("res://scripts/education_service.gd")
 const Ink: Color = Color("#283025")
 
 # 轮廓模块：图形先以世界像素绘制，再使用城镇镜头变换。
@@ -141,8 +142,9 @@ static func building(canvas: Control, id: String, center: Vector2, spread: float
 			_flag(canvas, center - Vector2(0, 92), Color("#c2a762"))
 		"b_smithy":
 			_smithy(canvas, center)
-		"b_academy","b_martial_school":
-			_education_campus(canvas,center,id=="b_martial_school",front)
+		"b_academy","b_academy_advanced","b_academy_imperial","b_martial_school","b_martial_advanced","b_martial_imperial":
+			var course: Dictionary = Education.TYPES[id]
+			_education_campus(canvas,center,course["primary"]==0,front,course["tier"])
 		"b_granary":
 			_house(canvas, center + Vector2(-6, -5), 36, 30, Color("#77654d"), Color("#c3a477"), "store", 2.2 if spread > 1.0 else 1.45)
 			for offset: Vector2 in [Vector2(-39, 23),Vector2(-26,29),Vector2(32,21),Vector2(41,27)]:
@@ -155,13 +157,18 @@ static func building(canvas: Control, id: String, center: Vector2, spread: float
 					_crate(canvas, center + offset)
 
 # 教育外观：学堂用灰青瓦和讲案，武堂用暖瓦、木桩和铺砂练习坪。
-static func _education_campus(canvas: Control,center: Vector2,martial: bool,front: int) -> void:
+static func _education_campus(canvas: Control,center: Vector2,martial: bool,front: int,tier: int) -> void:
 	var paving: Color = Color("#ae8956") if martial else Color("#a3a394")
 	_poly(canvas,center,[Vector2(-91,15),Vector2(0,-32),Vector2(91,15),Vector2(0,59)],paving)
 	for step: int in range(4):
 		var start := Vector2(-60+step*20,13+step*9)
 		_stroke(canvas,center,start,start+Vector2(22,-10),paving.lightened(0.20),2)
 	var roof: Color = Color("#914b36") if martial else Color("#465f60")
+	if tier>=2:
+		_house(canvas,center+Vector2(-54,5),24,22,roof.darkened(0.12),Color("#baa184"),"timber",1.15,front)
+	if tier==3:
+		_house(canvas,center+Vector2(54,5),24,22,roof.darkened(0.12),Color("#baa184"),"timber",1.15,front)
+		roof=Color("#b28239")
 	_house(canvas,center+Vector2(0,-15),45,32,roof,Color("#cfb795"),"timber",1.42,front)
 	_shop_sign(canvas,center+Vector2(0,-10),Color("#b05839") if martial else Color("#3a7770"))
 	if martial:

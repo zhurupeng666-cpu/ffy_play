@@ -24,6 +24,10 @@ const MANOR = preload("res://data/buildings/manor.tres")
 const INN = preload("res://data/buildings/inn.tres")
 const ACADEMY = preload("res://data/buildings/academy.tres")
 const MARTIAL_SCHOOL = preload("res://data/buildings/martial_school.tres")
+const ACADEMY_ADVANCED = preload("res://data/buildings/academy_advanced.tres")
+const ACADEMY_IMPERIAL = preload("res://data/buildings/academy_imperial.tres")
+const MARTIAL_ADVANCED = preload("res://data/buildings/martial_advanced.tres")
+const MARTIAL_IMPERIAL = preload("res://data/buildings/martial_imperial.tres")
 
 
 # 场地模块：独立维护大型用地尺寸，保留原类型、生产和军营归属。
@@ -102,4 +106,12 @@ static func find(id: String) -> Resource:
 			return ACADEMY
 		"b_martial_school":
 			return MARTIAL_SCHOOL
+		"b_academy_advanced":
+			return ACADEMY_ADVANCED
+		"b_academy_imperial":
+			return ACADEMY_IMPERIAL
+		"b_martial_advanced":
+			return MARTIAL_ADVANCED
+		"b_martial_imperial":
+			return MARTIAL_IMPERIAL
 	return null

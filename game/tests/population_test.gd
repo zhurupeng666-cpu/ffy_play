@@ -315,6 +315,7 @@ func _check_education() -> void:
 	_check(not Removal.quote(world,schools[0])["ok"],"允许拆除仍在授课的学堂")
 	_check(State.Education.set_intake(world,schools[0],false),"无法暂停招生")
 	var raw: Dictionary = world.snapshot()
+	raw["version"]=44
 	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(raw)))
 	_check(replay!=null and replay.education==world.education,"在读学校或助学档案读档丢失")
 	if replay==null:
@@ -328,6 +329,62 @@ func _check_education() -> void:
 	_check(world.snapshot()==replay.snapshot(),"课程和培训收支未能读档重放")
 	var ready: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
 	_check(ready!=null and Removal.quote(world,schools[0])["ok"],"结业后仍占据学校或毕业记录不能读档")
+
+
+# 升学验收：两条路线各自逐级建设和入学，初级凭证不能直接跳到最高级。
+func _check_education_tiers() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,52273)
+	State.Register.sync_people(world)
+	world.resources={"gold":10000,"wood":3000,"stone":3000,"food":900}
+	var rules = State.Education
+	_check(rules.construction_requirement(world,"b_academy_advanced").contains("学堂") and not State.Permits.submit(world,"b_martial_imperial",Vector2i(20,50),false), "进阶教育跳过建校资格")
+	var ids: Dictionary = {}
+	for kind: String in rules.MENU:
+		for x: int in range(20,125,9):
+			if not State.Permits.submit(world,kind,Vector2i(x,33),false):
+				continue
+			var result: Dictionary = State.Permits.rule(world,world.building_permits.back(),true)
+			if not result["reason"].is_empty():
+				continue
+			ids[kind]=result["id"]
+			var record: Dictionary = world.buildings.back()
+			record["state"]="ready"
+			record["work_done"]=record["work_required"]
+			break
+	_check(ids.size()==6,"未能按顺序建齐六类学校")
+	if ids.size()!=6:
+		return
+	for family: Dictionary in world.household_economy["families"]:
+		family["cash"]=500
+	for entry: Dictionary in world.resident_register:
+		for person: Dictionary in entry["people"]:
+			person["profile"]["potential"][0]=95
+			person["profile"]["potential"][1]=95
+	world.paused=false
+	var clock: RefCounted = Clock.new(world)
+	clock.advance(State.DAY_TICKS)
+	_check(rules.roster(world,ids["b_academy_advanced"]).is_empty() and rules.roster(world,ids["b_martial_advanced"]).is_empty(),"初学者直接进入进阶课程")
+	clock.advance(7*State.DAY_TICKS)
+	_check(not rules.roster(world,ids["b_academy_advanced"]).is_empty() and not rules.roster(world,ids["b_martial_advanced"]).is_empty(),"完成初级后无法升学")
+	var middle: Dictionary = world.snapshot()
+	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(middle)))
+	_check(replay!=null,"进阶课程中途存档无效")
+	if replay==null:
+		return
+	clock.advance(23*State.DAY_TICKS)
+	Clock.new(replay).advance(23*State.DAY_TICKS)
+	for kind: String in ["b_academy_imperial","b_martial_imperial"]:
+		_check(world.education["graduates"].keys().any(func(key:String)->bool: return key.ends_with(":"+kind)), "最高级课程未结业 "+kind)
+	_check(world.snapshot()==replay.snapshot(),"多级升学读档后不一致")
+	var raw: Dictionary = world.snapshot()
+	_check(State.from_snapshot(raw)!=null,"最高级结业履历未能恢复")
+	for key: String in raw["education"]["graduates"].keys():
+		if key.ends_with(":b_academy_imperial"):
+			raw["education"]["graduates"].erase(key.get_slice(":",0)+":b_academy_advanced")
+			break
+	_check(State.from_snapshot(raw)==null,"存档允许跳级结业")
 
 
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
@@ -376,6 +433,7 @@ func _run() -> void:
 	_check_retirement()
 	_check_personal_growth()
 	_check_education()
+	_check_education_tiers()
 	_check_succession()
 	_check_child_heir()
 	_check_contract_transfer()

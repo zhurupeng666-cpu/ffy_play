@@ -989,7 +989,7 @@ func _build_map_hud() -> void:
 	_build_category("畜牧","ranch",["b_ranch"])
 	_build_category("采集工坊","wood",["b_lumber","b_quarry","b_smithy"])
 	_build_category("道路城防","shield",["b_barracks","b_road","b_wall","b_gate"])
-	_build_category("教育","book",["b_academy","b_martial_school"])
+	_build_category("教育","book",State.Education.MENU)
 	build_palette.hide()
 	var contextual := HBoxContainer.new()
 	stack.add_child(contextual)
@@ -1095,7 +1095,7 @@ func _build_command_bar(layout: VBoxContainer) -> void:
 	_build_category("采集工坊", "wood", ["b_lumber", "b_quarry", "b_smithy"])
 	_build_category("道路城防", "shield", ["b_barracks", "b_road", "b_wall", "b_gate"])
 	if not legacy_economy_fixture:
-		_build_category("教育","book",["b_academy","b_martial_school"])
+		_build_category("教育","book",State.Education.MENU)
 	cancel_build_button = _button(build_toolbar, "取消建造", _cancel_preview)
 	cancel_build_button.hide()
 	var divider := Control.new()
@@ -2113,6 +2113,10 @@ func _on_placement_clicked(_result: Dictionary) -> void:
 	var definition: Resource = town_map.active_definition
 	if world.capital_layout:
 		var kind: String = definition.id
+		var requirement: String = State.Education.construction_requirement(world,kind)
+		if not requirement.is_empty():
+			status_label.text=requirement
+			return
 		var placed: bool = State.Permits.submit(world,kind,town_map.hovered,bool(definition.get_meta("large",false)))
 		if placed and kind not in ["b_road","b_wall"]:
 			town_map.cancel_preview()
@@ -2880,8 +2884,10 @@ func _refresh_school(record: Dictionary) -> void:
 		return
 	var course: Dictionary = State.Education.TYPES[kind]
 	var lines: PackedStringArray = [
-		"%s · 修满 %d 个上课日结业" % [course["lesson"],State.Education.COURSE_DAYS],
+		"%s · 修满 %d 个上课日结业" % [course["lesson"],course["days"]],
 		"每日学费 %d 金 · 满额 %d 人 · 其中助学席 %d" % [course["fee"],course["capacity"],State.Education.AID_SEATS]]
+	if not course["requires"].is_empty():
+		lines.append("入学要求：%s结业" % State.Education.TYPES[course["requires"]]["name"])
 	if record["state"]=="ready":
 		var id: String = record["id"]
 		var open: bool = not world.education["closed"].has(id)
@@ -2891,7 +2897,7 @@ func _refresh_school(record: Dictionary) -> void:
 			for person: Dictionary in entry["people"]:
 				var row: Dictionary = world.education["students"].get(str(person["profile"]["id"]),{})
 				if row.get("school","")==id:
-					lines.append("%s · 第 %d/%d 日%s" % [person["name"],row["days"],State.Education.COURSE_DAYS," · 助学" if row["aid"] else ""])
+					lines.append("%s · 第 %d/%d 日%s" % [person["name"],row["days"],course["days"]," · 助学" if row["aid"] else ""])
 		school_intake.text="停止招生" if open else "恢复招生"
 		school_intake.show()
 	else:

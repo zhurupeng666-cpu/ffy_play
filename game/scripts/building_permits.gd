@@ -65,7 +65,7 @@ static func reserved(permits: Array) -> Dictionary:
 
 # 申请入口：冻结位置与级别并发奏章，私户同类项目不能重复呈报。
 static func submit(world: RefCounted, kind: String, here: Vector2i, large: bool, owner: int = -1, level: int = 1) -> bool:
-	if world.building_permits.size()>=100:
+	if world.building_permits.size()>=100 or not world.Education.construction_requirement(world,kind).is_empty():
 		return false
 	large=large or kind=="b_road"
 	for item: Dictionary in world.building_permits:

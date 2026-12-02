@@ -1,13 +1,17 @@
 ## 文件用途：管理学堂和武堂席位、奖学名额、课程日结及可复查的结业记录。
 extends RefCounted
 
-const COURSE_DAYS: int = 7
 const TYPES: Dictionary = {
-	"b_academy":{"name":"学堂","capacity":8,"fee":2,"primary":1,"secondary":6,"lesson":"读写算术、经义与事务"},
-	"b_martial_school":{"name":"武堂","capacity":6,"fee":3,"primary":0,"secondary":6,"lesson":"体能、武艺与纪律"}
+	"b_academy":{"name":"学堂","capacity":8,"fee":2,"primary":1,"secondary":6,"lesson":"读写算术、经义与事务","tier":1,"days":7,"requires":""},
+	"b_martial_school":{"name":"武堂","capacity":6,"fee":3,"primary":0,"secondary":6,"lesson":"体能、武艺与纪律","tier":1,"days":7,"requires":""},
+	"b_academy_advanced":{"name":"书院","capacity":6,"fee":4,"primary":1,"secondary":6,"lesson":"经义、财赋与律例","tier":2,"days":10,"requires":"b_academy"},
+	"b_academy_imperial":{"name":"国子监","capacity":4,"fee":6,"primary":1,"secondary":6,"lesson":"策论、政务与治理","tier":3,"days":14,"requires":"b_academy_advanced"},
+	"b_martial_advanced":{"name":"武馆","capacity":5,"fee":5,"primary":0,"secondary":6,"lesson":"进阶体能、武艺与协作","tier":2,"days":10,"requires":"b_martial_school"},
+	"b_martial_imperial":{"name":"武备院","capacity":4,"fee":7,"primary":0,"secondary":6,"lesson":"高阶武艺、训练管理与统筹","tier":3,"days":14,"requires":"b_martial_advanced"}
 }
 const AID_FEE: int = 1
 const AID_SEATS: int = 2
+const MENU: Array[String] = ["b_academy","b_academy_advanced","b_academy_imperial","b_martial_school","b_martial_advanced","b_martial_imperial"]
 
 
 # 存档结构：招生开关、在读名单和结业成绩分别留档。
@@ -22,6 +26,14 @@ static func schools(world: RefCounted) -> Dictionary:
 		if record["state"]=="ready" and TYPES.has(record["def_id"]):
 			found[record["id"]]=record["def_id"]
 	return found
+
+
+# 建校资格：同科下一级完工后才可提交进阶设施，批准时再次核对。
+static func construction_requirement(world: RefCounted,kind: String) -> String:
+	var prior: String = TYPES.get(kind,{}).get("requires","")
+	if prior.is_empty() or schools(world).values().has(prior):
+		return ""
+	return "请先建成%s" % TYPES[prior]["name"]
 
 
 # 名册索引：沿用户已认可的个人编号登记，迁出或离世即退出在读候选。
@@ -87,7 +99,7 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 			var fee: int = AID_FEE if student["aid"] else int(course["fee"])
 			var funded: bool = world.resources["gold"]>0 if student["aid"] else family["cash"]>=fee
 			if not funded:
-				if day-int(student["since"])>=COURSE_DAYS*2:
+				if day-int(student["since"])>=int(course["days"])*2:
 					active.erase(uid)
 					withdrawn+=1
 				continue
@@ -101,12 +113,12 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 				family["income"]-=fee
 				world.resources["gold"]+=fee
 			var profile: Dictionary = member["person"]["profile"]
-			world.Growth._learn(profile,course["primary"],8)
-			world.Growth._learn(profile,course["secondary"],3)
+			world.Growth._learn(profile,course["primary"],6+int(course["tier"])*2)
+			world.Growth._learn(profile,course["secondary"],2+int(course["tier"]))
 			profile["training"]+=1
 			student["days"]+=1
 			studied[uid]=true
-			if student["days"]>=COURSE_DAYS:
+			if student["days"]>=course["days"]:
 				graduates[uid+":"+kind]=day
 				world.Growth._note(profile,"第%d日 %s结业" % [day,course["name"]])
 				active.erase(uid)
@@ -128,6 +140,9 @@ static func _admit(world: RefCounted,day: int,id: String,kind: String,residents:
 	for uid: String in residents:
 		if active.has(uid) or studied.has(uid) or graduates.has(uid+":"+kind):
 			continue
+		var prior: String = course["requires"]
+		if not prior.is_empty() and not graduates.has(uid+":"+prior):
+			continue
 		var member: Dictionary = residents[uid]
 		var profile: Dictionary = member["person"]["profile"]
 		var family: Dictionary = world.household_economy["families"][member["owner"]]
@@ -140,7 +155,7 @@ static func _admit(world: RefCounted,day: int,id: String,kind: String,residents:
 		if (aid and (grants>=AID_SEATS or world.resources["gold"]<1)) or (not aid and reserve<int(course["fee"])):
 			continue
 		var preparation: int = mini(85,30+reserve/4)+int(profile["path"]==ability)*10
-		var luck: int = posmod(hash(Vector3i(seed,day/COURSE_DAYS,profile["id"]+ability*30000)),9)-4
+		var luck: int = posmod(hash(Vector3i(seed,day/int(course["days"]),profile["id"]+ability*30000)),9)-4
 		var score: int = world.Growth.opportunity_score(profile,ability,preparation,profile["training"])+luck
 		candidates.append({"uid":uid,"aid":aid,"score":score})
 	candidates.sort_custom(func(a:Dictionary,b:Dictionary)->bool:
@@ -183,7 +198,7 @@ static func show_person(world: RefCounted,profile: Dictionary) -> String:
 	if not row.is_empty():
 		var kind: String = schools(world).get(row["school"],"")
 		if TYPES.has(kind):
-			lines.append("%s在读 %d/%d 日%s" % [TYPES[kind]["name"],row["days"],COURSE_DAYS," · 助学名额" if row["aid"] else ""])
+			lines.append("%s在读 %d/%d 日%s" % [TYPES[kind]["name"],row["days"],TYPES[kind]["days"]," · 助学名额" if row["aid"] else ""])
 	for kind: String in TYPES:
 		var date: int = world.education["graduates"].get(uid+":"+kind,0)
 		if date>0:
@@ -211,12 +226,15 @@ static func restore(world: RefCounted,raw: Variant) -> bool:
 		var row: Variant = raw["students"][uid]
 		if not residents.has(uid) or not row is Dictionary or row.size()!=4 or not places.has(row.get("school")) or not row.get("aid") is bool:
 			return false
-		if not world.Book._integer(row.get("since"),1,world.last_settled_day) or not world.Book._integer(row.get("days"),0,COURSE_DAYS-1) or row["days"]>world.last_settled_day-row["since"]+1:
+		if not world.Book._integer(row.get("since"),1,world.last_settled_day) or not world.Book._integer(row.get("days"),0,int(TYPES[places[row["school"]]]["days"])-1) or row["days"]>world.last_settled_day-row["since"]+1:
 			return false
 		var id: String = row["school"]
 		total[id]=int(total.get(id,0))+1
 		aids[id]=int(aids.get(id,0))+int(row["aid"])
 		if total[id]>TYPES[places[id]]["capacity"] or aids[id]>AID_SEATS or total[id]-aids[id]>int(TYPES[places[id]]["capacity"])-AID_SEATS:
+			return false
+		var prior: String = TYPES[places[id]]["requires"]
+		if not prior.is_empty() and not world.Book._integer(raw["graduates"].get(uid+":"+prior),1,int(row["since"])-1):
 			return false
 		if raw["graduates"].has(uid+":"+places[id]):
 			return false
@@ -224,7 +242,15 @@ static func restore(world: RefCounted,raw: Variant) -> bool:
 	for key: Variant in raw["graduates"]:
 		if not key is String or key.get_slice_count(":")!=2 or not people.has(key.get_slice(":",0)) or not TYPES.has(key.get_slice(":",1)):
 			return false
-		if not world.Book._integer(raw["graduates"][key],COURSE_DAYS,world.last_settled_day):
+		var course: Dictionary = TYPES[key.get_slice(":",1)]
+		var earliest: int = course["days"]
+		var prior: String = course["requires"]
+		if not prior.is_empty():
+			var earlier: Variant = raw["graduates"].get(key.get_slice(":",0)+":"+prior)
+			if not world.Book._integer(earlier,1,world.last_settled_day):
+				return false
+			earliest+=int(earlier)
+		if not world.Book._integer(raw["graduates"][key],earliest,world.last_settled_day):
 			return false
 		world.education["graduates"][key]=int(raw["graduates"][key])
 	return true

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/building_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "b_martial_imperial"
+display_name = "武备院"
+footprint = Vector2i(10, 8)
+cost = {"wood":135,"stone":90,"gold":230}
+build_work = 150

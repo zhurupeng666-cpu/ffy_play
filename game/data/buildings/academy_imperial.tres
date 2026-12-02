@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/building_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "b_academy_imperial"
+display_name = "国子监"
+footprint = Vector2i(9, 8)
+cost = {"wood":115,"stone":80,"gold":210}
+build_work = 140

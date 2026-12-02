@@ -32,6 +32,9 @@ static func execute(world: RefCounted, definition_id: String, anchor: Vector2i, 
 		return {"ok": true, "code": "REPLAYED", "building_id": receipt["building_id"], "replayed": true, "cost": {}}
 	if not world.household_economy.is_empty() and definition_id in ["b_farm", "b_fishery"]:
 		return {"ok": false, "code": "RESIDENT_PROPERTY", "reason": "耕作和捕鱼由居民自主经营"}
+	var requirement: String = world.Education.construction_requirement(world,definition_id)
+	if not requirement.is_empty():
+		return {"ok":false,"code":"EDUCATION_PREREQUISITE","reason":requirement}
 	var definition: Resource = Catalog.for_construction(definition_id, large)
 	if definition == null or not definition.get("buildable"):
 		return {"ok": false, "code": "UNKNOWN_BUILDING", "reason": "此建筑不能建造"}
