@@ -20,7 +20,7 @@ static func check_cost(cost: Dictionary, available: Dictionary) -> Dictionary:
 
 
 # 建造模块：先完成全部校验，再一次替换库存、实例和回执，失败没有副作用。
-static func execute(world: RefCounted, definition_id: String, anchor: Vector2i, command_id: String, large: bool = false) -> Dictionary:
+static func execute(world: RefCounted, definition_id: String, anchor: Vector2i, command_id: String, large: bool = false, approved_school: bool = false) -> Dictionary:
 	if command_id.is_empty() or command_id.length() > 64:
 		return {"ok": false, "code": "INVALID_COMMAND", "reason": "建造命令ID无效"}
 	large = large or definition_id == "b_fishery" or (world.capital_layout and definition_id == "b_road")
@@ -32,6 +32,8 @@ static func execute(world: RefCounted, definition_id: String, anchor: Vector2i, 
 		return {"ok": true, "code": "REPLAYED", "building_id": receipt["building_id"], "replayed": true, "cost": {}}
 	if not world.household_economy.is_empty() and definition_id in ["b_farm", "b_fishery"]:
 		return {"ok": false, "code": "RESIDENT_PROPERTY", "reason": "耕作和捕鱼由居民自主经营"}
+	if world.Education.TYPES.has(definition_id) and not approved_school:
+		return {"ok":false,"code":"ACADEMY_PERMIT","reason":"院校需由大儒或武将上奏并经批准"}
 	var requirement: String = world.Education.construction_requirement(world,definition_id)
 	if not requirement.is_empty():
 		return {"ok":false,"code":"EDUCATION_PREREQUISITE","reason":requirement}

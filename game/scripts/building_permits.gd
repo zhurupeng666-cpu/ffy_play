@@ -29,6 +29,9 @@ static func manor_level(world: RefCounted, owner: int) -> int:
 static func costs(kind: String, level: int) -> Vector3i:
 	if kind=="b_manor":
 		return Vector3i(28+8*(level-1),16+7*(level-1),GOLD[level])
+	var definition: Resource = Catalog.find(kind)
+	if kind in preload("res://scripts/education_service.gd").MENU:
+		return Vector3i(definition.cost["wood"],definition.cost["stone"],definition.cost["gold"])
 	return Vector3i(12,6,2 if kind=="b_house" else 95)
 
 
@@ -67,6 +70,8 @@ static func reserved(permits: Array) -> Dictionary:
 static func submit(world: RefCounted, kind: String, here: Vector2i, large: bool, owner: int = -1, level: int = 1) -> bool:
 	if world.building_permits.size()>=100 or not world.Education.construction_requirement(world,kind).is_empty():
 		return false
+	if world.Education.TYPES.has(kind) and not world.Academy.sponsors(world,kind).has(owner):
+		return false
 	large=large or kind=="b_road"
 	for item: Dictionary in world.building_permits:
 		if owner!=-1 and item["owner"]==owner and item["kind"]==kind:
@@ -87,7 +92,7 @@ static func submit(world: RefCounted, kind: String, here: Vector2i, large: bool,
 
 
 # 审批入口：失败保留原请示；批准后才建立合同或扣料开工。
-static func rule(world: RefCounted, item: Dictionary, approved: bool) -> Dictionary:
+static func rule(world: RefCounted, item: Dictionary, approved: bool, tender: bool = false) -> Dictionary:
 	var index: int = world.building_permits.find(item)
 	if index<0:
 		return {"reason":"申请已处理"}
@@ -99,7 +104,9 @@ static func rule(world: RefCounted, item: Dictionary, approved: bool) -> Diction
 		world.post_report("工程","驳回建造申请","%s · %s (%d,%d)" % [source,name,where.x,where.y])
 		return {"reason":""}
 	var result: Dictionary
-	if item["owner"]==-1:
+	if world.Education.TYPES.has(item["kind"]):
+		result=_begin_school(world,item,where,tender)
+	elif item["owner"]==-1:
 		result=world.Works.publish(world,where) if item["kind"]=="b_road" else Build.execute(world,item["kind"],where,Crypto.new().generate_random_bytes(16).hex_encode(),item["large"])
 	else:
 		result=_begin_private(world,item,where)
@@ -108,6 +115,26 @@ static func rule(world: RefCounted, item: Dictionary, approved: bool) -> Diction
 		return {"reason":result.get("reason","暂不能开工")}
 	world.post_report("工程","准予建造","%s · %s (%d,%d)" % [source,name,where.x,where.y])
 	return {"reason":"","id":result.get("building_id","")}
+
+
+# 院校批复：呈报人保持署名，国有项目只走国库建设或招标，民间学馆由申请户出资。
+static func _begin_school(world: RefCounted,item: Dictionary,here: Vector2i,tender: bool) -> Dictionary:
+	var kind: String = item["kind"]
+	var owner: int = item["owner"]
+	if not world.Academy.sponsors(world,kind).has(owner):
+		return {"ok":false,"reason":"须由同科大儒或武将重新呈报"}
+	var gate: String = world.Education.construction_requirement(world,kind)
+	if not gate.is_empty():
+		return {"ok":false,"reason":gate}
+	if kind in world.Academy.NATIONAL:
+		var definition: Resource = Catalog.find(kind)
+		if tender and world.resources["gold"]<int(definition.cost["gold"])+world.Academy.TENDER_BUDGET:
+			return {"ok":false,"reason":"国库不足以预留院校工程款"}
+		var result: Dictionary = Build.execute(world,kind,here,Crypto.new().generate_random_bytes(16).hex_encode(),false,true)
+		if result["ok"] and tender:
+			world.Academy.publish(world,result["building_id"])
+		return result
+	return _begin_private(world,item,here)
 
 
 # 私建复检：资金与用地实时复核，原住户声明、门向及宅院等级随工地落档。
@@ -134,7 +161,10 @@ static func _begin_private(world: RefCounted, item: Dictionary, here: Vector2i) 
 			return {"ok":false,"reason":"申请人资金或皇家木石不足"}
 		family["cash"]-=cost.z
 		family["income"]-=cost.z
-	var id: String = Market.found(world,here,definition,26+level*5 if kind=="b_manor" else (14 if kind=="b_house" else 18))
+	var work: int = 26+level*5 if kind=="b_manor" else (14 if kind=="b_house" else 18)
+	if world.Education.TYPES.has(kind):
+		work=int(definition.build_work)
+	var id: String = Market.found(world,here,definition,work)
 	var record: Dictionary = world.buildings.back()
 	record["level"]=level
 	if front>=0 and kind!="b_market":
@@ -160,7 +190,7 @@ static func restore(world: RefCounted, raw: Variant) -> bool:
 		if definition==null:
 			return false
 		var kind: String = item["kind"]
-		if (owner==-2 and kind!="b_market") or (owner==-1 and (not definition.buildable or kind in ["b_farm","b_fishery"])) or (owner>=0 and kind not in ["b_house","b_manor","b_tavern","b_bakery","b_restaurant","b_inn"]):
+		if (owner==-2 and kind!="b_market") or (owner==-1 and (not definition.buildable or kind in ["b_farm","b_fishery"])) or (owner>=0 and not world.Education.TYPES.has(kind) and kind not in ["b_house","b_manor","b_tavern","b_bakery","b_restaurant","b_inn"]):
 			return false
 		var limit: int = Build.Placement.Grid.WORLD_LIMIT
 		if not Book._integer(item["cell"][0],-limit,limit) or not Book._integer(item["cell"][1],-limit,limit):

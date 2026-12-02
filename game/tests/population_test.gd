@@ -280,10 +280,11 @@ func _check_education() -> void:
 	State.HouseEconomy.activate(world,52273)
 	State.Register.sync_people(world)
 	world.resources={"gold":2200,"wood":800,"stone":800,"food":500}
+	_authorize_school_fixture(world)
 	var schools: Array[String] = []
 	for kind: String in ["b_academy","b_martial_school"]:
 		for x: int in range(14,65,6):
-			if State.Permits.submit(world,kind,Vector2i(x,12),false):
+			if State.Permits.submit(world,kind,Vector2i(x,12),false,0):
 				var permit: Dictionary = world.building_permits.back()
 				var approval: Dictionary = State.Permits.rule(world,permit,true)
 				if approval["reason"].is_empty():
@@ -315,7 +316,6 @@ func _check_education() -> void:
 	_check(not Removal.quote(world,schools[0])["ok"],"允许拆除仍在授课的学堂")
 	_check(State.Education.set_intake(world,schools[0],false),"无法暂停招生")
 	var raw: Dictionary = world.snapshot()
-	raw["version"]=44
 	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(raw)))
 	_check(replay!=null and replay.education==world.education,"在读学校或助学档案读档丢失")
 	if replay==null:
@@ -328,7 +328,17 @@ func _check_education() -> void:
 		_check(State.Education.show_person(world,profile).contains("结业"),"结业未写入居民册")
 	_check(world.snapshot()==replay.snapshot(),"课程和培训收支未能读档重放")
 	var ready: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(world.snapshot())))
-	_check(ready!=null and Removal.quote(world,schools[0])["ok"],"结业后仍占据学校或毕业记录不能读档")
+	_check(ready!=null and ready.household_economy["property"].get(schools[0],-1)==0 and State.Education.roster(world,schools[0]).is_empty(),"结业后仍占据学校或毕业记录不能读档")
+
+
+# 学校夹具：两名具备资格的教习来自不同家庭，同一户可用家资出资营建。
+func _authorize_school_fixture(world: RefCounted) -> void:
+	for family: Dictionary in world.household_economy["families"]:
+		family["cash"]=4000
+	for owner: int in range(4):
+		for person: Dictionary in world.resident_register[owner]["people"]:
+			var uid: String = str(person["profile"]["id"])
+			world.academy["honors"][uid]={"0":80,"1":80}
 
 
 # 升学验收：两条路线各自逐级建设和入学，初级凭证不能直接跳到最高级。
@@ -338,12 +348,13 @@ func _check_education_tiers() -> void:
 	State.HouseEconomy.activate(world,52273)
 	State.Register.sync_people(world)
 	world.resources={"gold":10000,"wood":3000,"stone":3000,"food":900}
+	_authorize_school_fixture(world)
 	var rules = State.Education
 	_check(rules.construction_requirement(world,"b_academy_advanced").contains("学堂") and not State.Permits.submit(world,"b_martial_imperial",Vector2i(20,50),false), "进阶教育跳过建校资格")
 	var ids: Dictionary = {}
 	for kind: String in rules.MENU:
 		for x: int in range(20,125,9):
-			if not State.Permits.submit(world,kind,Vector2i(x,33),false):
+			if not State.Permits.submit(world,kind,Vector2i(x,33),false,0):
 				continue
 			var result: Dictionary = State.Permits.rule(world,world.building_permits.back(),true)
 			if not result["reason"].is_empty():
@@ -385,6 +396,52 @@ func _check_education_tiers() -> void:
 			raw["education"]["graduates"].erase(key.get_slice(":",0)+":b_academy_advanced")
 			break
 	_check(State.from_snapshot(raw)==null,"存档允许跳级结业")
+
+
+# 国有院校验收：跨户升阶、考试选聘、招标占用共享劳力和完工结款。
+func _check_national_academy() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,52273)
+	State.Register.sync_people(world)
+	world.resources={"gold":10000,"wood":3000,"stone":3000,"food":900}
+	_check(not State.Permits.submit(world,"b_academy",Vector2i(24,32),false,0),"普通居民能呈报学校")
+	var scholar: Dictionary = world.resident_register[0]["people"][0]["profile"]
+	scholar["skills"][1]=900
+	State.Academy.examine(world,1)
+	_check(State.Academy.sponsors(world,"b_academy").has(0),"科举合格大儒不能呈报")
+	_authorize_school_fixture(world)
+	for sample: Array in [["b_academy",0],["b_academy_advanced",1],["b_academy_imperial",2]]:
+		var kind: String = sample[0]
+		var owner: int = sample[1]
+		var placed: bool = false
+		for x: int in range(20,120,10):
+			if not State.Permits.submit(world,kind,Vector2i(x,34),false,owner):
+				continue
+			var result: Dictionary = State.Permits.rule(world,world.building_permits.back(),true,owner==2)
+			if not result["reason"].is_empty():
+				continue
+			placed=true
+			if owner!=2:
+				world.buildings.back()["state"]="ready"
+				world.buildings.back()["work_done"]=world.buildings.back()["work_required"]
+			break
+		_check(placed,"由不同户呈报的下级院校未解锁上级")
+		if not placed:
+			return
+	var id: String = world.buildings.back()["id"]
+	_check(not world.household_economy["property"].has(id) and world.academy["contracts"].has(id),"国有院校被分给呈报户或未发标")
+	world.paused=false
+	var clock: RefCounted = Clock.new(world)
+	clock.advance(State.DAY_TICKS+5)
+	_check(world.academy["contracts"][id]["owner"]>=0 and not world.academy["contracts"][id]["crew"].is_empty(),"招标未中标或未从民间招工")
+	var raw: Dictionary = world.snapshot()
+	var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(raw)))
+	_check(replay!=null and replay.snapshot()==raw,"在建国学院招标档不能恢复")
+	clock.advance(3*State.DAY_TICKS)
+	_check(not world.academy["contracts"].has(id) and world.academy["teachers"].has(id),"工程完工后未由文科中选者任教")
+	var uid: int = world.academy["teachers"].get(id,0)
+	_check(uid>0 and State.Academy.score(world,uid,1)>=State.Academy.TEACHER_PASS,"未通过科举的人被聘为教习")
 
 
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
@@ -434,6 +491,7 @@ func _run() -> void:
 	_check_personal_growth()
 	_check_education()
 	_check_education_tiers()
+	_check_national_academy()
 	_check_succession()
 	_check_child_heir()
 	_check_contract_transfer()

@@ -31,6 +31,10 @@ static func assigned(world: RefCounted) -> Dictionary:
 		for key: String in order.get("hire",{}).get("crew",{}):
 			var owner: int = int(key)
 			totals[owner]=int(totals.get(owner,0))+int(order["hire"]["crew"][key])
+	for school: Dictionary in world.academy["contracts"].values():
+		for key: String in school["crew"]:
+			var owner: int = key.to_int()
+			totals[owner]=int(totals.get(owner,0))+int(school["crew"][key])
 	return totals
 
 

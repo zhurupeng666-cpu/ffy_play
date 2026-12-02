@@ -74,6 +74,8 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 	if places.is_empty():
 		return studied
 	var residents: Dictionary = _residents(world,day)
+	var instructors: Dictionary = world.Academy.teaching(world,places,residents)
+	var blocked: Dictionary = instructors.duplicate()
 	var active: Dictionary = world.education["students"]
 	var graduates: Dictionary = world.education["graduates"]
 	for uid: String in active.keys():
@@ -82,6 +84,8 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 	for id: String in places:
 		var kind: String = places[id]
 		var course: Dictionary = TYPES[kind]
+		if kind in world.Academy.NATIONAL and not world.academy["teachers"].has(id):
+			continue
 		var pupils: Array = []
 		var grants: int = 0
 		for uid: String in active:
@@ -89,7 +93,8 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 				pupils.append(uid)
 				grants+=int(active[uid]["aid"])
 		if not world.education["closed"].has(id) and pupils.size()<course["capacity"]:
-			_admit(world,day,id,kind,residents,pupils,grants,studied)
+			_admit(world,day,id,kind,residents,pupils,grants,blocked)
+		var proprietor: int = world.household_economy.get("property",{}).get(id,-1)
 		var completed: int = 0
 		var withdrawn: int = 0
 		for uid: String in pupils:
@@ -103,21 +108,28 @@ static func settle(world: RefCounted,day: int) -> Dictionary:
 					active.erase(uid)
 					withdrawn+=1
 				continue
+			var school_house: Dictionary = world.household_economy["families"][proprietor] if proprietor>=0 else {}
+			if not school_house.is_empty() and school_house["cash"]>1000000-fee:
+				continue
 			if student["aid"]:
 				world.resources["gold"]-=fee
 			else:
-				var received: int = mini(fee,1000000000-int(world.resources["gold"]))
-				if received!=fee:
+				if proprietor<0 and world.resources["gold"]>1000000000-fee:
 					continue
 				family["cash"]-=fee
 				family["income"]-=fee
-				world.resources["gold"]+=fee
+				if proprietor<0:
+					world.resources["gold"]+=fee
+			if not school_house.is_empty():
+				school_house["cash"]+=fee
+				school_house["income"]+=fee
 			var profile: Dictionary = member["person"]["profile"]
 			world.Growth._learn(profile,course["primary"],6+int(course["tier"])*2)
 			world.Growth._learn(profile,course["secondary"],2+int(course["tier"]))
 			profile["training"]+=1
 			student["days"]+=1
 			studied[uid]=true
+			blocked[uid]=true
 			if student["days"]>=course["days"]:
 				graduates[uid+":"+kind]=day
 				world.Growth._note(profile,"第%d日 %s结业" % [day,course["name"]])
@@ -182,12 +194,15 @@ static func _admit(world: RefCounted,day: int,id: String,kind: String,residents:
 
 # 退出清理：先结清当日课程，人口日结后立即释放离开本城的学生名额。
 static func prune(world: RefCounted) -> void:
-	if world.education["students"].is_empty():
+	if world.education["students"].is_empty() and world.academy["teachers"].is_empty():
 		return
 	var residents: Dictionary = _residents(world,world.current_day())
 	for uid: String in world.education["students"].keys():
 		if not residents.has(uid):
 			world.education["students"].erase(uid)
+	for id: String in world.academy["teachers"].keys():
+		if not residents.has(str(world.academy["teachers"][id])):
+			world.academy["teachers"].erase(id)
 
 
 # 户册查询：显示承读设施、已上课天数、助学待遇和已结业科目。

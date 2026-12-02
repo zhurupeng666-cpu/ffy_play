@@ -624,7 +624,7 @@ static func restore(world: RefCounted, raw: Variant) -> bool:
 	var property: Dictionary = {}
 	for building: Dictionary in world.buildings:
 		var id: String = building["id"]
-		if building["def_id"] in LEGACY + SHOPS + ["b_manor"]:
+		if building["def_id"] in LEGACY + SHOPS + ["b_manor"] or (titles.has(id) and world.Education.TYPES.has(building["def_id"]) and building["def_id"] not in world.Academy.NATIONAL):
 			if not _integer(titles.get(id), 0, people.size() - 1) or int(building["workers"]) > 0:
 				return false
 			property[id] = int(titles[id])

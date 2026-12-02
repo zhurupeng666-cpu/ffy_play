@@ -22,6 +22,7 @@ const Population = preload("res://scripts/population_service.gd")
 const Lifecycle = preload("res://scripts/resident_lifecycle.gd")
 const Growth = preload("res://scripts/resident_growth.gd")
 const Education = preload("res://scripts/education_service.gd")
+const Academy = preload("res://scripts/academy_governance.gd")
 const Succession = preload("res://scripts/estate_succession.gd")
 const DistrictMarket = preload("res://scripts/district_market.gd")
 const Capital = preload("res://scripts/capital_layout.gd")
@@ -51,6 +52,7 @@ var chancery: Dictionary = Book.initial()
 var resident_register: Array = []
 var next_resident_id: int = 1
 var education: Dictionary = Education.initial()
+var academy: Dictionary = Academy.initial()
 var households: Array = Population.initial(Population.START_POPULATION, Population.START_CHILDREN, 1)
 var population_report: Dictionary = {}
 var retired_residents: Dictionary = {}
@@ -203,6 +205,8 @@ func settle_days() -> void:
 			Rural.expire(self)
 			Permits.expire(self)
 		var private_bill: Dictionary = HouseEconomy.settle(self) if not household_economy.is_empty() else {}
+		if capital_layout:
+			Academy.examine(self,last_settled_day+1)
 		var sources: Dictionary = collect_food()
 		if not private_bill.is_empty():
 			sources["tax_grain"] = private_bill["tax_grain"]
@@ -239,7 +243,10 @@ func settle_days() -> void:
 			Lifecycle.note_adult_heirs(self)
 			Lifecycle.retire(self)
 			Education.prune(self)
+			for order: Dictionary in academy["contracts"].values():
+				order["crew"]={}
 			Works.settle(self)
+			Academy.award(self)
 		DistrictMarket.settle(self)
 		if capital_layout:
 			Register.sync_people(self)
@@ -272,7 +279,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 45
+		data["version"] = 46
+		data["academy"] = academy.duplicate(true)
 		data["education"] = education.duplicate(true)
 		data["next_resident_id"] = next_resident_id
 		data["resident_exits"] = resident_exits.duplicate(true)
@@ -297,7 +305,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], 0 if int(data["version"])>=42 else Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -485,6 +493,8 @@ static func from_snapshot(data: Variant) -> RefCounted:
 		else:
 			Growth.fill(state)
 		if version>=41 and not Lifecycle.restore_retired(state,data.get("retired_residents")):
+			return null
+		if version>=46 and not Academy.restore(state,data.get("academy")):
 			return null
 		Register.assign_homes(state)
 		if not Rural.relocate(state,version<33):
@@ -721,6 +731,8 @@ func _restore_buildings(data: Dictionary) -> bool:
 
 # 自筹归属：居民项目使用住户劳力，集市由街坊承建并与官府施工队区分。
 func builder_owner(record: Dictionary) -> int:
+	if academy["contracts"].has(record["id"]):
+		return -4
 	if capital_layout and Works.is_contract(self,record):
 		return -3
 	if record["def_id"]=="b_market" and capital_layout:
@@ -758,6 +770,8 @@ func private_crews(contracted: Dictionary, public: Dictionary) -> Dictionary:
 
 # 施工推进：每户同时推进一处自筹工地，官建保留原有队列与工时结算。
 func advance_construction() -> void:
+	if not academy["contracts"].is_empty():
+		Academy.advance(self)
 	if capital_layout and not royal_works["roads"].is_empty():
 		Works.advance_contracts(self)
 	var contracts: Dictionary = Works.Labor.assigned(self)
@@ -767,7 +781,7 @@ func advance_construction() -> void:
 		if building["state"]!="constructing":
 			continue
 		var owner: int = builder_owner(building)
-		if owner==-3:
+		if owner in [-3,-4]:
 			continue
 		if capital_layout and owner!=-1:
 			if not civil_crews.has(building["id"]):
@@ -805,6 +819,8 @@ func construction_crews() -> Dictionary:
 		if owner==-3:
 			var order: Dictionary = Works.order_at(self,record["cell"])
 			crews[record["id"]]=Works.Labor.count(order) if Works.Labor.working(self,order) and record["work_done"]<record["work_required"]-1 else 0
+		elif owner==-4:
+			crews[record["id"]]=Academy.SHIFT if not academy["contracts"][record["id"]]["crew"].is_empty() else 0
 		elif not used.has(owner):
 			used[owner]=true
 			crews[record["id"]]=builders if owner==-1 else int(civil_crews.has(record["id"]))

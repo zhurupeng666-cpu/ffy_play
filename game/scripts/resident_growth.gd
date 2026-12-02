@@ -3,7 +3,7 @@ extends RefCounted
 
 const TRAITS: Array[String] = ["force","wisdom","trade","craft","rural","social","planning"]
 const TITLES: Array[String] = ["武力","智慧","商业","工艺","农渔","交涉","统筹"]
-const ROLES: Dictionary = {"":"尚未从业","public":"公役","road":"道路工班","building":"民建工班","shop":"商铺经营","shop_lead":"商铺管事","shop_trainee":"商铺见习","road_lead":"道路工头","fish":"捕鱼","farm":"耕作","labor":"杂工","training":"学习","retired":"退休"}
+const ROLES: Dictionary = {"":"尚未从业","public":"公役","road":"工程工班","building":"民建工班","shop":"商铺经营","shop_lead":"商铺管事","shop_trainee":"商铺见习","road_lead":"道路工头","fish":"捕鱼","farm":"耕作","labor":"杂工","training":"学习","retired":"退休"}
 const MAX_ID: int = 10000000
 const WISDOM: int = 1
 const TRADE: int = 2

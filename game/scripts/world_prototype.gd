@@ -68,6 +68,7 @@ var transfer_receiver: OptionButton
 var transfer_button: Button
 var memorial_batch: ConfirmationDialog
 var memorial_batch_button: Button
+var academy_tender_button: Button
 var memorial_batch_items: Array[Dictionary] = []
 var memorial_signature: int = -1
 var field_card: Label
@@ -1182,6 +1183,7 @@ func _build_memorial_window() -> void:
 	_button(memorial_actions,"准予开垦",_rule_memorial.bind(true))
 	_button(memorial_actions,"驳回",_rule_memorial.bind(false))
 	memorial_batch_button=_button(memorial_actions,"批复民居与垦荒",_review_memorial_batch)
+	academy_tender_button=_button(memorial_actions,"批准并招标",_rule_memorial.bind(true,true))
 	memorial_batch=ConfirmationDialog.new()
 	memorial_batch.title="批复普通民建"
 	memorial_batch.transient=true
@@ -1351,12 +1353,16 @@ func _read_memorial(index: int) -> void:
 		return
 	var pending: bool = memorial_filter.selected==0
 	memorial_actions.visible=pending
+	academy_tender_button.visible=pending and item.get("kind","") in State.Academy.NATIONAL
 	memorial_batch_button.visible=pending and (not world.chancery["claims"].is_empty() or world.building_permits.any(func(entry:Dictionary)->bool: return entry["kind"]=="b_house" and entry["owner"]>=0))
 	memorial_actions.get_child(0).text="准予建造" if item.has("kind") else "准予开垦"
 	if pending and item.has("kind"):
 		var definition: Resource = State.Permits.Catalog.for_construction(item["kind"],item["large"])
 		var fee: String = ""
-		if item["owner"]>=0:
+		if item["kind"] in State.Academy.NATIONAL:
+			var stock: Dictionary = definition.cost
+			fee="国有院校。国库支出 %d 金、%d 木、%d 石；招标另预留 %d 金工程款。" % [stock["gold"],stock["wood"],stock["stone"],State.Academy.TENDER_BUDGET]
+		elif item["owner"]>=0:
 			var cost: Vector3i = State.Permits.costs(item["kind"],item["level"])
 			fee="农户或商户自筹 %d 金，向皇家购买 %d 木材和 %d 石材。" % [cost.z,cost.x,cost.y]
 		elif item["kind"]=="b_road":
@@ -1373,12 +1379,12 @@ func _read_memorial(index: int) -> void:
 
 
 # 朱批按钮：确认结果后立即同步地图，错误显示在当前奏章内。
-func _rule_memorial(approve: bool) -> void:
+func _rule_memorial(approve: bool, tender: bool = false) -> void:
 	var selected: PackedInt32Array = memorial_list.get_selected_items()
 	if selected.is_empty() or memorial_filter.selected!=0:
 		return
 	var item: Dictionary = memorial_list.get_item_metadata(selected[0])
-	var reply: Dictionary = State.Permits.rule(world,item,approve) if item.has("kind") else {"reason":State.Rural.rule(world,item,approve)}
+	var reply: Dictionary = State.Permits.rule(world,item,approve,tender) if item.has("kind") else {"reason":State.Rural.rule(world,item,approve)}
 	var result: String = reply["reason"]
 	if not result.is_empty():
 		_read_memorial(selected[0])
@@ -1525,6 +1531,9 @@ func _show_resident_row(row: int) -> void:
 	for p: int in range(entry["people"].size()):
 		details.append(Register.member_line(world,i,p))
 		details.append(State.Growth.display(entry["people"][p]["profile"]))
+		var exam: String = State.Academy.exam_record(world,entry["people"][p]["profile"]["id"])
+		if not exam.is_empty():
+			details.append(exam)
 		var schooling: String = State.Education.show_person(world,entry["people"][p]["profile"])
 		if not schooling.is_empty():
 			details.append(schooling)
@@ -2117,7 +2126,21 @@ func _on_placement_clicked(_result: Dictionary) -> void:
 		if not requirement.is_empty():
 			status_label.text=requirement
 			return
-		var placed: bool = State.Permits.submit(world,kind,town_map.hovered,bool(definition.get_meta("large",false)))
+		var sponsor: int = -1
+		if State.Education.TYPES.has(kind):
+			var candidates: Array[int] = State.Academy.sponsors(world,kind)
+			if candidates.is_empty():
+				status_label.text="暂无具备资格的%s呈报。考试每七日举行。" % ("大儒" if State.Education.TYPES[kind]["primary"]==1 else "武将")
+				return
+			sponsor=candidates[0]
+			if kind not in State.Academy.NATIONAL:
+				var cost: Vector3i = State.Permits.costs(kind,1)
+				var fee: int = cost.z+Works.price(cost.x,cost.y)
+				for owner: int in candidates:
+					if world.household_economy["families"][owner]["cash"]>=fee:
+						sponsor=owner
+						break
+		var placed: bool = State.Permits.submit(world,kind,town_map.hovered,bool(definition.get_meta("large",false)),sponsor)
 		if placed and kind not in ["b_road","b_wall"]:
 			town_map.cancel_preview()
 		status_label.text="建造申请已送入奏章，批准后开工" if placed else "申请未提交：请检查用地或待批数量"
@@ -2886,10 +2909,21 @@ func _refresh_school(record: Dictionary) -> void:
 	var lines: PackedStringArray = [
 		"%s · 修满 %d 个上课日结业" % [course["lesson"],course["days"]],
 		"每日学费 %d 金 · 满额 %d 人 · 其中助学席 %d" % [course["fee"],course["capacity"],State.Education.AID_SEATS]]
+	var id: String = record["id"]
+	var proprietor: int = world.household_economy.get("property",{}).get(id,-1)
+	if kind in State.Academy.NATIONAL:
+		lines.append("国有院校 · 教习须经%s选拔" % ("科举" if course["primary"]==1 else "武举"))
+		var uid: int = world.academy["teachers"].get(id,0)
+		if record["state"]=="ready":
+			lines.append("教习：%s" % (State.Academy.teacher_name(world,uid) if uid>0 else "暂无合格教习，课程暂停"))
+		var order: Dictionary = world.academy["contracts"].get(id,{})
+		if not order.is_empty():
+			lines.append("工程招标中" if order["owner"]<0 else "承建户：%s · %s" % [world.household_name(order["owner"]),"等待招工" if order["crew"].is_empty() else "已配工班"])
+	elif proprietor>=0:
+		lines.append("主办户：%s" % world.household_name(proprietor))
 	if not course["requires"].is_empty():
 		lines.append("入学要求：%s结业" % State.Education.TYPES[course["requires"]]["name"])
 	if record["state"]=="ready":
-		var id: String = record["id"]
 		var open: bool = not world.education["closed"].has(id)
 		var enrolled: Array[Dictionary] = State.Education.roster(world,id)
 		lines.append("%s · 在读 %d/%d 人" % ["招生中" if open else "已停止招生",enrolled.size(),course["capacity"]])
