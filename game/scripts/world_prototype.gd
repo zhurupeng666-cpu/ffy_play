@@ -58,6 +58,7 @@ var resource_summary: Control
 var compact_resources: Dictionary = {}
 var notice_strip: HBoxContainer
 var court_button: Button
+var exam_window: Window
 var memorial_window: Window
 var memorial_filter: OptionButton
 var memorial_list: ItemList
@@ -974,6 +975,7 @@ func _build_map_hud() -> void:
 	build_entry.icon=HudIcons.texture("house")
 	court_button=_button(actions,"奏章",_open_memorial_window)
 	court_button.icon=HudIcons.texture("book")
+	_button(actions,"科举武举",_open_exams).icon=HudIcons.texture("book")
 	_button(actions,"居民册",_open_resident_register).icon=HudIcons.texture("people")
 	region_toggle=_button(actions,"区域",_toggle_region_view)
 	region_toggle.icon=HudIcons.texture("map")
@@ -1197,6 +1199,14 @@ func _build_memorial_window() -> void:
 	transfer_receiver.custom_minimum_size.x=170
 	transfer_actions.add_child(transfer_receiver)
 	transfer_button=_button(transfer_actions,"批准交接",_approve_succession)
+
+
+# 考举入口：把当前世界交给常驻政务窗，读档后重新绑定。
+func _open_exams() -> void:
+	if exam_window==null:
+		exam_window=preload("res://scripts/exam_window.gd").new()
+		add_child(exam_window)
+	exam_window.open(world)
 
 
 # 打开奏章：优先定位有待批的队列，否则打开最近奏报。
@@ -1531,7 +1541,14 @@ func _show_resident_row(row: int) -> void:
 	for p: int in range(entry["people"].size()):
 		details.append(Register.member_line(world,i,p))
 		details.append(State.Growth.display(entry["people"][p]["profile"]))
-		var exam: String = State.Academy.exam_record(world,entry["people"][p]["profile"]["id"])
+		var uid: int = entry["people"][p]["profile"]["id"]
+		var exam: String = State.Academy.exam_record(world,uid)
+		for term: Dictionary in world.exams:
+			if term["phase"]!="posted":
+				continue
+			for result: Dictionary in term["results"]:
+				if result["uid"]==uid:
+					details.append("第%d日 %s · %d分 · %s" % [term["date"],State.Exams.TITLES[term["kind"]],result["mark"],"录取" if result["admitted"] else "落榜"])
 		if not exam.is_empty():
 			details.append(exam)
 		var schooling: String = State.Education.show_person(world,entry["people"][p]["profile"])
@@ -2130,7 +2147,7 @@ func _on_placement_clicked(_result: Dictionary) -> void:
 		if State.Education.TYPES.has(kind):
 			var candidates: Array[int] = State.Academy.sponsors(world,kind)
 			if candidates.is_empty():
-				status_label.text="暂无具备资格的%s呈报。考试每七日举行。" % ("大儒" if State.Education.TYPES[kind]["primary"]==1 else "武将")
+				status_label.text="暂无具备资格的%s呈报，可到科举武举发布考期。" % ("大儒" if State.Education.TYPES[kind]["primary"]==1 else "武将")
 				return
 			sponsor=candidates[0]
 			if kind not in State.Academy.NATIONAL:
@@ -2301,7 +2318,7 @@ func _update_appointment(_option: int) -> void:
 		var stake: int = 100-world.royal_works["shares"].get(building["id"],0)
 		if state["property"].get(building["id"], -1) == selected_household and stake>0:
 			var share_text: String = "（%d%%）" % stake if stake<100 else ""
-			buildings.append(HouseEconomy.TITLES[building["def_id"]]+share_text)
+			buildings.append(HouseEconomy.TITLES.get(building["def_id"],State.Catalog.find(building["def_id"]).display_name)+share_text)
 	household_detail.text = "%s · %s · 成人%d · 儿童%d\n现金%d金 · 田地%d亩 · 渔船%d艘\n%s · 上日净入%+d金 · 雇工%d · 商税%d金\n私产：%s\n文才%d · 武略%d；候选家资至少%d金，能力至少60。" % [
 		world.household_name(selected_household), standing, family["adults"], family["children"].size(), asset["cash"], asset["land"], asset["boats"],
 		asset["occupation"], asset["income"], asset["hired"], asset["tax"], "、".join(buildings) if not buildings.is_empty() else "无",

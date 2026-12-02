@@ -23,6 +23,7 @@ const Lifecycle = preload("res://scripts/resident_lifecycle.gd")
 const Growth = preload("res://scripts/resident_growth.gd")
 const Education = preload("res://scripts/education_service.gd")
 const Academy = preload("res://scripts/academy_governance.gd")
+const Exams = preload("res://scripts/imperial_exams.gd")
 const Succession = preload("res://scripts/estate_succession.gd")
 const DistrictMarket = preload("res://scripts/district_market.gd")
 const Capital = preload("res://scripts/capital_layout.gd")
@@ -53,6 +54,7 @@ var resident_register: Array = []
 var next_resident_id: int = 1
 var education: Dictionary = Education.initial()
 var academy: Dictionary = Academy.initial()
+var exams: Array[Dictionary] = Exams.initial()
 var households: Array = Population.initial(Population.START_POPULATION, Population.START_CHILDREN, 1)
 var population_report: Dictionary = {}
 var retired_residents: Dictionary = {}
@@ -206,7 +208,7 @@ func settle_days() -> void:
 			Permits.expire(self)
 		var private_bill: Dictionary = HouseEconomy.settle(self) if not household_economy.is_empty() else {}
 		if capital_layout:
-			Academy.examine(self,last_settled_day+1)
+			Exams.settle(self,last_settled_day+1)
 		var sources: Dictionary = collect_food()
 		if not private_bill.is_empty():
 			sources["tax_grain"] = private_bill["tax_grain"]
@@ -279,7 +281,8 @@ func snapshot() -> Dictionary:
 	if capital_layout:
 		Register.sync_people(self)
 		Register.assign_homes(self)
-		data["version"] = 46
+		data["version"] = 47
+		data["exams"] = exams.duplicate(true)
 		data["academy"] = academy.duplicate(true)
 		data["education"] = education.duplicate(true)
 		data["next_resident_id"] = next_resident_id
@@ -305,7 +308,7 @@ static func from_snapshot(data: Variant) -> RefCounted:
 	for key: String in ["version", "tick", "last_settled_day", "population", "speed"]:
 		if not _valid_integer(data.get(key), 0, 120000000):
 			return null
-	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46] or int(data["speed"]) not in [1, 2, 4]:
+	if int(data["version"]) not in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47] or int(data["speed"]) not in [1, 2, 4]:
 		return null
 	var version: int = int(data["version"])
 	if not _valid_integer(data["population"], 0 if int(data["version"])>=42 else Population.START_POPULATION, Population.MAX_POPULATION) or (version < 25 and data["population"] != Population.START_POPULATION):
@@ -495,6 +498,8 @@ static func from_snapshot(data: Variant) -> RefCounted:
 		if version>=41 and not Lifecycle.restore_retired(state,data.get("retired_residents")):
 			return null
 		if version>=46 and not Academy.restore(state,data.get("academy")):
+			return null
+		if version>=47 and not Exams.restore(state,data.get("exams")):
 			return null
 		Register.assign_homes(state)
 		if not Rural.relocate(state,version<33):

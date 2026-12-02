@@ -4,7 +4,7 @@ extends RefCounted
 const CAPACITY: int = 120
 const CLAIM_LIMIT: int = 12
 const CROPS: Array[String] = ["小麦","粟米","高粱"]
-const SECTIONS: Array[String] = ["农政","工程","臣属","军务","民生","财务"]
+const SECTIONS: Array[String] = ["农政","工程","臣属","军务","民生","财务","科举武举"]
 
 
 # 初始档案：审批队列、田块台账和已办事项使用独立存储。

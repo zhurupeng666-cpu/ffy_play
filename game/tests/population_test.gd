@@ -444,6 +444,57 @@ func _check_national_academy() -> void:
 	_check(uid>0 and State.Academy.score(world,uid,1)>=State.Academy.TEACHER_PASS,"未通过科举的人被聘为教习")
 
 
+# 考举验收：逐级资格只在公榜后生效，财务可改期续办，历史可重放。
+func _check_exams() -> void:
+	var world: RefCounted = State.new()
+	world.capital_layout=true
+	State.HouseEconomy.activate(world,52273)
+	State.Register.sync_people(world)
+	world.resources={"gold":10000,"wood":3000,"stone":3000,"food":900}
+	var exams = State.Exams
+	var uid: int = world.resident_register[0]["people"][0]["profile"]["id"]
+	world.resident_register[0]["people"][0]["profile"]["skills"]=[920,920,920,920,920,920,920]
+	_authorize_school_fixture(world)
+	var chief: int = world.resident_register[1]["people"][0]["profile"]["id"]
+	var deputy: int = world.resident_register[2]["people"][0]["profile"]["id"]
+	world.academy["honors"].erase(str(uid))
+	world.paused=false
+	var clock: RefCounted = Clock.new(world)
+	_check(exams.publish(world,1,6,8,8).is_empty(),"无法发布更高级考试")
+	clock.advance(State.DAY_TICKS)
+	_check(world.exams[0]["registered"].is_empty(),"未逐级取得资格即可报名")
+	_check(exams.cancel(world,world.exams[0]).is_empty(),"未开考考期无法撤销")
+	for kind: int in [0,1,2,3,4,5]:
+		var start: int = world.current_day()
+		_check(exams.publish(world,kind,start+5,start+7,12).is_empty(),"无法发布分级考试")
+		var exam: Dictionary = world.exams.back()
+		_check(exams.appoint(world,exam,chief,deputy).is_empty(),"无法任命独立主副考")
+		clock.advance(6*State.DAY_TICKS)
+		_check(exam["registered"].has(uid),"已具资格居民未报名")
+		if kind==0:
+			clock.advance(2*State.DAY_TICKS)
+			_check(exam["phase"]=="active" and exam["alert"].contains("经费"),"未批拨款仍开考")
+			var date: int = world.current_day()+2
+			_check(exams.change(world,exam,date).is_empty() and exam["registered"].has(uid),"改期丢失原报名")
+		var price: int = exams.budget(exam,maxi(exam["seats"],exam["registered"].size()))
+		_check(exams.approve_budget(world,exam,price).is_empty(),"批准预算失败")
+		world.resources["food"]=500
+		clock.advance((int(exam["date"])-world.current_day()+1)*State.DAY_TICKS)
+		_check(exam["phase"]=="review" and exams.grade(world,uid,kind/3)==kind%3,"未放榜资格已经生效或无法开考 %d %s" % [kind,exam["alert"]])
+		if exam["phase"]!="review":
+			return
+		var saved: Dictionary = world.snapshot()
+		var replay: RefCounted = State.from_snapshot(JSON.parse_string(JSON.stringify(saved)))
+		_check(replay!=null and replay.snapshot()==saved,"待核榜的考试存档无法恢复")
+		var before: Array = exam["results"].duplicate(true)
+		_check(exams.recheck(world,exam).is_empty() and before==exam["results"],"复核改变了锁定的分数")
+		var treasury: int = world.resources["gold"]
+		var refund: int = exam["reserved"]-exam["spent"]
+		_check(exams.post(world,exam).is_empty() and world.resources["gold"]==treasury+refund and exams.grade(world,uid,kind/3)==kind%3+1,"公榜资格或预算退款错误")
+		_check(not exams.post(world,exam).is_empty(),"同一考期能重复放榜退款")
+	_check(State.Academy.score(world,uid,1)>=38 and State.Academy.score(world,uid,0)>=38,"最高级录取未进入文武教习名单")
+
+
 # 劳役验收：购买不改变居民与军需，半粮跨档，并在拆除后返还到独立池。
 func _check_estate(store: RefCounted) -> void:
 	var world: RefCounted = State.new()
@@ -492,6 +543,7 @@ func _run() -> void:
 	_check_education()
 	_check_education_tiers()
 	_check_national_academy()
+	_check_exams()
 	_check_succession()
 	_check_child_heir()
 	_check_contract_transfer()
